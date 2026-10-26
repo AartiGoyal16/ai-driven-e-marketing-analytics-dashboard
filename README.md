@@ -1,37 +1,43 @@
 # AI-Driven Marketing Analytics & Predictive ROI Platform
 
-A distributed marketing analytics and predictive ROI platform built on a decoupled microservices architecture. The platform isolates high-throughput web traffic from heavy machine learning computations, providing on-demand campaign ROI forecasting, daily performance metrics tracking, campaign CRUD management, secure JWT authentication, and high-speed Redis caching.
+A distributed, production-grade marketing analytics and predictive ROI forecasting platform built on a decoupled microservices architecture. Designed for enterprise marketing teams and data-driven advertisers, the platform isolates high-throughput client requests from heavy machine learning computations, providing on-demand campaign ROI forecasting, dynamic performance analytics, prescriptive AI budget recommendations, what-if elasticity simulation, prediction history vs. actual ROI tracking, role-based access control, and high-speed Redis caching.
 
 ---
 
 ## 🏗️ Architecture & System Design
 
 ```text
-                               ┌──────────────────────────┐
-                               │     Next.js Frontend     │
-                               │        (Port 3000)       │
-                               └────────────┬─────────────┘
-                                            │
-                                            │ GraphQL / Cookie Auth
-                                            v
-                               ┌──────────────────────────┐
-                               │    Node.js API Gateway   │
-                               │        (Port 4000)       │
-                               └──────┬────────────┬──────┘
-                                      │            │
-                    Redis Cache (TTL) │            │ Internal REST API
-                                      v            v
-                           ┌─────────────┐    ┌──────────────────────────┐
-                           │ Redis Cache │    │    Python AI/ML Engine   │
-                           │ (Port 6379) │    │        (Port 8000)       │
-                           └─────────────┘    └──────────────────────────┘
-                                      │
-                                      │ SQL Persistence
-                                      v
-                           ┌─────────────────────┐
-                           │    PostgreSQL DB    │
-                           │     (Port 5432)     │
-                           └─────────────────────┘
+                               ┌────────────────────────────────┐
+                               │        Next.js Frontend        │
+                               │           (Port 3000)          │
+                               │  Interactive Charts, What-If,  │
+                               │  Recommendation, Admin Panel   │
+                               └───────────────┬────────────────┘
+                                               │
+                                               │ GraphQL / Cookie Auth
+                                               v
+                               ┌────────────────────────────────┐
+                               │       Node.js API Gateway      │
+                               │           (Port 4000)          │
+                               │  Apollo Server, RBAC, Validate │
+                               └───────┬────────────────┬───────┘
+                                       │                │
+                     Redis Cache (TTL) │                │ REST API
+                                       v                v
+                            ┌─────────────┐    ┌──────────────────────────────┐
+                            │ Redis Cache │    │      Python AI/ML Engine     │
+                            │ (Port 6379) │    │          (Port 8000)         │
+                            │ Cache & TTL │    │ Multi-Model Auto-Selection,  │
+                            └─────────────┘    │   Confidence Intervals, CI   │
+                                       │       └──────────────────────────────┘
+                                       │ SQL Persistence
+                                       v
+                            ┌─────────────────────┐
+                            │    PostgreSQL DB    │
+                            │     (Port 5432)     │
+                            │ campaigns, metrics, │
+                            │ users, pred_history │
+                            └─────────────────────┘
 ```
 
 ---
@@ -40,72 +46,93 @@ A distributed marketing analytics and predictive ROI platform built on a decoupl
 
 | Service | Tech Stack | Port | Primary Responsibilities |
 | :--- | :--- | :--- | :--- |
-| **`frontend/`** | Next.js (App Router), React 19, TypeScript, Tailwind CSS, Apollo Client | **`3000`** | Responsive single-page dashboard featuring campaign CRUD management, interactive AI ROI prediction tool, and daily metrics visualization. |
-| **`api-gateway/`** | Node.js, Express, Apollo Server, GraphQL, JWT, Redis Client, `pg` | **`4000`** | Central API entry point managing GraphQL schemas, JWT auth via HTTP-only cookies, SQL persistence, and 1-hour Redis prediction caching. |
-| **`ml-engine/`** | Python 3, FastAPI, Scikit-Learn, Pandas, NumPy, Uvicorn | **`8000`** | Machine learning microservice trained on a synthetically generated dataset of 1,500 campaign observations using Random Forest Regressors for multi-metric regression forecasting. |
-| **Redis** | Redis 7 Alpine (Dockerized) | **`6379`** | In-memory cache key store (`prediction:{platform}:{budget}:{status}`) with 3600s TTL to prevent duplicate ML computations. |
-| **PostgreSQL** | PostgreSQL 15 Alpine (Dockerized) | **`5432`** | Relational data persistence storing Users, Campaigns, and Daily Performance Metrics tables. |
+| **`frontend/`** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, Apollo Client, Vitest | **`3000`** | Responsive glassmorphic dashboard featuring campaign CRUD, dynamic SVG analytics charts, What-If elasticity simulator, Prescriptive AI recommendations, Prediction history with actual ROI tracking, drill-down analytics, report exporter (CSV/JSON/PDF), and Admin console. |
+| **`api-gateway/`** | Node.js, Express, Apollo Server, GraphQL, JWT, Redis Client, `pg`, Jest | **`4000`** | Central GraphQL gateway enforcing Role-Based Access Control (Admin vs User), strict input validation, resilient fallback heuristics when ML or Redis is offline, Redis cache invalidation on mutations, pagination, and database persistence. |
+| **`ml-engine/`** | Python 3, FastAPI, Scikit-Learn, Pandas, NumPy, Uvicorn, Pytest | **`8000`** | Machine learning microservice trained on a multi-feature marketing dataset (2,500+ records) with an 80/20 train/test split. Automatically benchmarks Random Forest, Ridge Regression, and Gradient Boosting based on out-of-sample RMSE/R², outputting 95% confidence intervals, what-if elasticity curves, and prescriptive recommendations. |
+| **Redis** | Redis 7 Alpine (Dockerized) | **`6379`** | In-memory key store (`prediction:{platform}:{budget}:{status}...`) with 3,600s TTL, automatic pattern invalidation on campaign changes, and live hit-rate telemetry monitoring. |
+| **PostgreSQL** | PostgreSQL 15 Alpine (Dockerized) | **`5432`** | Primary relational database storing `campaigns`, `daily_metrics`, `users`, and `prediction_history` with indexed queries and relational constraints. |
 
 ---
 
-## ✨ Core Engineering Features
+## ✨ Core Features & Implementations
 
-1. **Decoupled Machine Learning Inference**:
-   - Heavy data-science calculations (Scikit-Learn Random Forest Regressors) are isolated inside a Python FastAPI microservice, keeping ML computation isolated from the Node.js API Gateway.
-   - Computes ML predictions for **Predicted ROI**, **Estimated Clicks**, **Estimated Conversions**, and a **Dynamic Model Confidence Score** based on tree ensemble variance across 100 decision trees.
-   - Case-insensitive platform normalization for `Google`, `Meta`/`Facebook`, `Instagram`, `LinkedIn`, `TikTok`, `Twitter`, and `YouTube`.
+### 1. Machine Learning Engine (Priority 1)
+- **Multi-Feature Marketing Dataset**: 2,500+ observations capturing campaign duration, impressions, clicks, spend, conversions, CTR, CPC, target audience segments, campaign objectives, geography, and seasonality quarters.
+- **Train/Test Split**: 80% train, 20% test split ensuring valid out-of-sample generalization.
+- **Evaluation Metrics**: Comprehensive calculation of **MAE**, **MSE**, **RMSE**, and **$R^2$ Score** across ROI, clicks, and conversion regressions.
+- **Multi-Model Comparison**: Evaluates Random Forest, Ridge Regression, and Gradient Boosting side-by-side, automatically deploying the top-performing model.
+- **Statistical Confidence Intervals**: Tree ensemble variance estimating standard error and 95% Confidence Intervals (`[lower_bound, upper_bound]`).
+- **What-If Elasticity Simulator**: Multi-tier budget scenario simulation ($500 to $50,000) identifying optimal investment points before diminishing returns set in.
+- **Prescriptive Recommendation Engine**: Recommends optimal budget windows and identifies platforms with competitive advantages (e.g., "Google Ads projected to outperform YouTube by +13.0% ROI").
 
-2. **Intelligent Redis Caching Layer**:
-   - Node.js API Gateway checks Redis before forwarding calls to the ML Engine.
-   - Identical campaign parameter queries return instantly from cache with a 3,600-second (1-hour) TTL.
+### 2. Analytics & Dynamic Dashboard (Priority 2 & 7)
+- **Dynamic Average Predicted ROI**: Dynamically calculated from database forecasts and active campaigns rather than static placeholders.
+- **Interactive SVG Charts**: Responsive dark-mode charts for Spend Over Time, Clicks & Conversions, CTR % & CPC $ efficiency curves, and Platform Breakdown.
+- **Campaign Drill-Down**: In-depth inspection modal revealing individual campaign telemetry, lifetime totals, and daily historical logs.
+- **Date Filtering**: Real-time filtering across Today, Last 7 Days, Last 30 Days, or Custom Date Ranges.
+- **Head-to-Head Platform Comparison**: Comparative matrix tracking Spend, Impressions, Clicks, CTR, CPC, Conversions, and Realized ROI across Google, Meta, LinkedIn, TikTok, and YouTube.
+- **Prediction History & Actual ROI Tracker**: Log historical predictions and record post-campaign **Actual Realized ROI** with automatic variance calculation (+0.12x delta).
+- **Report Exporters**: 1-click downloads for CSV, structured JSON, and print-ready high-resolution PDF reports.
+- **Admin Management Console**: Dedicated dashboard tab for managing user accounts, toggling roles (Admin vs User), and monitoring Redis cache hit rates.
 
-3. **Secure Cookie-Based Authentication**:
-   - JWT tokens issued via `httpOnly`, `sameSite` secure cookies for seamless cross-origin request authentication with Apollo GraphQL.
+### 3. Backend & Security Architecture (Priority 3 & 4)
+- **Role-Based Access Control (RBAC)**: Strict separation between `admin` (campaign deletion, user management, system telemetry) and `user` privileges.
+- **Input Validation**: Rejection of negative/excessive budgets, non-whitelisted ad platforms, or empty campaign names.
+- **Resilient Fallback Heuristics**: Automatic graceful degradation to baseline platform heuristics if the Python ML microservice or Redis goes offline.
+- **Cache Invalidation**: Automatic deletion of invalidated cache patterns whenever campaigns are created, updated, or removed.
+- **Database Schema**: Modernized `daily_metrics` table with composite indexes on `campaign_id` and `date`, plus dedicated `prediction_history` table.
 
-4. **Campaign CRUD & Performance Analytics**:
-   - Full campaign management (Create, Read, Search/Filter, Update, Delete).
-   - Daily performance metrics tracking spend, impressions, clicks, conversions, CTR %, and CPC $.
+### 4. Automated Testing & Production Readiness (Priority 5 & 6)
+- **Automated Test Suites**:
+  - Python / Pytest: `ml-engine/test_ml_engine.py` (10 passing tests)
+  - Node / Jest: `api-gateway/tests/api.test.js` (9 passing tests)
+  - Next.js / Vitest: `frontend/src/__tests__/components.test.tsx` (6 passing tests)
+- **Dockerization**: Independent production Dockerfiles for `ml-engine`, `api-gateway`, and `frontend`, plus a consolidated 5-service `docker-compose.yml`.
+- **CI/CD Pipeline**: GitHub Actions workflow (`.github/workflows/ci.yml`) automatically executing all 3 test suites, building the Next.js production bundle, and validating Docker configurations on every push or pull request.
 
 ---
 
 ## 🛠️ Quick Start & Local Development
 
-### Prerequisites
+### Option A: Complete Docker Compose (Recommended)
 
-- **Node.js** (v18+)
-- **Python** (v3.9+)
-- **Docker & Docker Compose**
+To run all 5 services with one command:
+```bash
+# 1. Copy environment template
+cp .env.example .env
+
+# 2. Build and start all services
+docker compose up --build -d
+
+# 3. View running containers
+docker compose ps
+```
+
+Visit the dashboard at **`http://localhost:3000`**
 
 ---
 
-### Step-by-Step Setup
+### Option B: Local Microservices Development
 
-#### 1. Launch Infrastructure Containers
+#### 1. Start Infrastructure (PostgreSQL & Redis)
 ```bash
-docker compose up -d
+docker compose up postgres redis -d
 ```
 
-#### 2. Start Node.js API Gateway
+#### 2. Start Python ML Engine
+```bash
+cd ml-engine
+venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+```
+
+#### 3. Start Node.js API Gateway
 ```bash
 cd api-gateway
 npm install
-
-# Initialize PostgreSQL Schema & Seed Data
-node config/setupDB.js
-
-# Start API Gateway in Development Mode
+node config/setupDB.js    # Run database migration and seed data
 npm run dev
-```
-
-#### 3. Start Python ML Engine
-```bash
-cd ml-engine
-
-# Activate Virtual Environment (Windows)
-venv\Scripts\activate
-
-# Launch FastAPI Server
-uvicorn main:app --reload --port 8000
 ```
 
 #### 4. Start Next.js Frontend
@@ -115,87 +142,22 @@ npm install
 npm run dev
 ```
 
-Visit the dashboard at **`http://localhost:3000`**
+Visit the frontend dashboard at **`http://localhost:3000`**
 
 ---
 
-## 📡 GraphQL API Reference
+## 🧪 Running Automated Tests
 
-### Queries
+```bash
+# 1. ML Engine (Pytest)
+cd ml-engine
+pytest test_ml_engine.py -v
 
-#### Get All Campaigns
-```graphql
-query GetAllCampaigns {
-  getAllCampaigns {
-    id
-    name
-    platform
-    budget
-    status
-    created_at
-  }
-}
-```
+# 2. API Gateway (Jest)
+cd api-gateway
+npm test
 
-#### Get AI Campaign ROI Prediction
-```graphql
-query GetCampaignPrediction($platform: String!, $budget: Float!, $status: String!) {
-  getCampaignPrediction(platform: $platform, budget: $budget, status: $status) {
-    status
-    message
-    predictedRoi
-    predictedClicks
-    predictedConversions
-    confidenceScore
-  }
-}
-```
-
-#### Get Daily Performance Metrics
-```graphql
-query GetDailyMetrics($campaignId: ID) {
-  getDailyMetrics(campaignId: $campaignId) {
-    id
-    campaign_id
-    date
-    impressions
-    clicks
-    spend
-    conversions
-  }
-}
-```
-
-### Mutations
-
-#### Create Campaign
-```graphql
-mutation CreateCampaign($name: String!, $platform: String!, $budget: Float!) {
-  createCampaign(name: $name, platform: $platform, budget: $budget) {
-    id
-    name
-    platform
-    budget
-    status
-  }
-}
-```
-
-#### User Auth (Register & Login)
-```graphql
-mutation Register($email: String!, $password: String!) {
-  register(email: $email, password: $password) {
-    id
-    email
-    role
-  }
-}
-
-mutation Login($email: String!, $password: String!) {
-  login(email: $email, password: $password) {
-    id
-    email
-    role
-  }
-}
+# 3. Frontend (Vitest)
+cd frontend
+npm test
 ```

@@ -1,0 +1,200 @@
+const { ApolloServer } = require('@apollo/server');
+const { typeDefs } = require('../graphql/typeDefs');
+const { resolvers } = require('../graphql/resolvers');
+
+describe('API Gateway GraphQL & Security Suite', () => {
+    let testServer;
+
+    beforeAll(async () => {
+        testServer = new ApolloServer({
+            typeDefs,
+            resolvers,
+        });
+        await testServer.start();
+    });
+
+    afterAll(async () => {
+        if (testServer) {
+            await testServer.stop();
+        }
+    });
+
+    describe('Schema & Type Definitions', () => {
+        test('GraphQL schema initializes successfully without scalar or field errors', () => {
+            expect(testServer).toBeDefined();
+            expect(typeof testServer.executeOperation).toBe('function');
+        });
+    });
+
+    describe('Authentication & Authorization Guards', () => {
+        test('Requires authentication for protected query getAllCampaigns', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: 'query { getAllCampaigns { id name platform } }',
+                },
+                {
+                    contextValue: { user: null },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('UNAUTHENTICATED');
+        });
+
+        test('Rejects non-admin users attempting admin action deleteCampaign', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: 'mutation { deleteCampaign(id: "1") }',
+                },
+                {
+                    contextValue: { user: { userId: 2, role: 'user', email: 'test@user.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+        });
+
+        test('Rejects non-admin users attempting to query all users', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: 'query { getAllUsers { id email role } }',
+                },
+                {
+                    contextValue: { user: { userId: 2, role: 'user', email: 'test@user.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+        });
+    });
+
+    describe('Input Validation & Constraints', () => {
+        test('Validates budget must be greater than zero', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        mutation {
+                            createCampaign(name: "Bad Budget", platform: "Google", budget: -500.0) {
+                                id
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'admin', email: 'admin@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+        });
+
+        test('Validates advertising platform must belong to allowed list', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        mutation {
+                            createCampaign(name: "Invalid Plat", platform: "MyFakeAds", budget: 1000.0) {
+                                id
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'admin', email: 'admin@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+        });
+
+        test('Validates campaign name cannot be whitespace or empty', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        mutation {
+                            createCampaign(name: "   ", platform: "Google", budget: 1000.0) {
+                                id
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'admin', email: 'admin@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+        });
+    });
+
+    describe('Machine Learning Inference Fallback & Heuristics', () => {
+        test('Provides resilient fallback response when ML Engine is offline', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        query {
+                            getCampaignPrediction(platform: "Google", budget: 5000.0) {
+                                status
+                                predictedRoi
+                                predictedClicks
+                                predictedConversions
+                                confidenceScore
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'user', email: 'user@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            const data = response.body.singleResult.data;
+            expect(data).toBeDefined();
+            expect(data.getCampaignPrediction).toBeDefined();
+            expect(data.getCampaignPrediction.predictedRoi).toBeGreaterThan(0);
+            expect(data.getCampaignPrediction.predictedClicks).toBeGreaterThan(0);
+        });
+
+        test('What-If simulation provides multi-tier scenario elasticity curve', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        query {
+                            getWhatIfAnalysis(platform: "Google", baseBudget: 5000.0) {
+                                platform
+                                optimal_budget
+                                optimal_roi
+                                scenarios {
+                                    budget
+                                    predicted_roi
+                                }
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'user', email: 'user@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            const data = response.body.singleResult.data;
+            expect(data).toBeDefined();
+            expect(data.getWhatIfAnalysis).toBeDefined();
+            expect(data.getWhatIfAnalysis.scenarios.length).toBeGreaterThan(0);
+            expect(data.getWhatIfAnalysis.optimal_roi).toBeGreaterThan(0);
+        });
+    });
+});

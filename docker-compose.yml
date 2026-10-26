@@ -1,25 +1,94 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15-alpine
     container_name: marketing_db
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-16@#AGilCU}
+      POSTGRES_DB: ${POSTGRES_DB:-marketing_analytics}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-admin} -d ${POSTGRES_DB:-marketing_analytics}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
+    networks:
+      - marketing_net
 
   redis:
     image: redis:7-alpine
     container_name: marketing_cache
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
+    networks:
+      - marketing_net
+
+  ml-engine:
+    build:
+      context: ./ml-engine
+      dockerfile: Dockerfile
+    container_name: marketing_ml_engine
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+    restart: unless-stopped
+    networks:
+      - marketing_net
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: marketing_api_gateway
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-16@#AGilCU}@postgres:5432/${POSTGRES_DB:-marketing_analytics}
+      - REDIS_URL=redis://redis:6379
+      - ML_ENGINE_URL=http://ml-engine:8000
+      - JWT_SECRET=${JWT_SECRET:-super_secret_marketing_key_2026}
+      - NODE_ENV=production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ml-engine:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - marketing_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_GRAPHQL_URL=http://localhost:4000/graphql
+    container_name: marketing_frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api-gateway
+    restart: unless-stopped
+    networks:
+      - marketing_net
 
 volumes:
   postgres_data:
+
+networks:
+  marketing_net:
+    driver: bridge

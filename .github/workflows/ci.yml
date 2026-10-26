@@ -1,0 +1,96 @@
+name: CI / Automated Testing & Build Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-ml-engine:
+    name: ML Engine Test Suite (Python / Pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install ML dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ml-engine/requirements.txt
+
+      - name: Run Pytest suite
+        working-directory: ./ml-engine
+        run: |
+          pytest test_ml_engine.py -v
+
+  test-api-gateway:
+    name: API Gateway Test Suite (Node / Jest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: api-gateway/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./api-gateway
+        run: npm ci
+
+      - name: Run Jest test suite
+        working-directory: ./api-gateway
+        env:
+          JWT_SECRET: test_jwt_secret_key_ci
+          PORT: 4000
+          NODE_ENV: test
+        run: npm test
+
+  test-and-build-frontend:
+    name: Frontend Test & Build (Next.js / Vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./frontend
+        run: npm ci
+
+      - name: Run Vitest component tests
+        working-directory: ./frontend
+        run: npm test
+
+      - name: Build Next.js production bundle
+        working-directory: ./frontend
+        env:
+          NEXT_PUBLIC_GRAPHQL_URL: http://localhost:4000/graphql
+        run: npm run build
+
+  docker-syntax-check:
+    name: Docker Compose Syntax Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose Configuration
+        run: |
+          docker compose config

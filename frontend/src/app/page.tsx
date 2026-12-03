@@ -7,7 +7,6 @@ import {
   Activity,
   Bot,
   CheckCircle2,
-  Database,
   DollarSign,
   Download,
   Eye,
@@ -300,7 +299,11 @@ export default function DashboardPage() {
 
   const dynamicAverageRoi = predStats?.avgPredictedRoi
     ? `${predStats.avgPredictedRoi.toFixed(2)}x`
-    : '1.58x';
+    : '0.00x';
+
+  const realizedRoiDisplay = predStats?.completedComparisons && predStats?.avgActualRoi
+    ? `${predStats.avgActualRoi.toFixed(2)}x`
+    : '—';
 
   if (meLoading || !meData?.me) {
     return (
@@ -463,17 +466,17 @@ export default function DashboardPage() {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs hover:shadow-md transition">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                    Telemetry & Caching
+                    Avg Realized ROI
                   </p>
                   <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                    <Database className="w-4 h-4" />
+                    <CheckCircle2 className="w-4 h-4" />
                   </div>
                 </div>
                 <p className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-2">
-                  Redis 7 Active
+                  {realizedRoiDisplay}
                 </p>
                 <span className="text-xs text-emerald-600/80 dark:text-emerald-400/80 mt-1 inline-block">
-                  {predStats?.totalPredictions || 0} Model Inferences Logged
+                  {predStats?.completedComparisons || 0} Audited • {predStats?.totalPredictions || 0} Forecasts Logged
                 </span>
               </div>
             </div>

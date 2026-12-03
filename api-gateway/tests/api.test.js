@@ -1,6 +1,7 @@
 const { ApolloServer } = require('@apollo/server');
 const { typeDefs } = require('../graphql/typeDefs');
 const { resolvers } = require('../graphql/resolvers');
+const { issueResetCode, verifyResetCode, deleteRecord } = require('../config/resetTokens');
 
 describe('API Gateway GraphQL & Security Suite', () => {
     let testServer;
@@ -195,6 +196,68 @@ describe('API Gateway GraphQL & Security Suite', () => {
             expect(data.getWhatIfAnalysis).toBeDefined();
             expect(data.getWhatIfAnalysis.scenarios.length).toBeGreaterThan(0);
             expect(data.getWhatIfAnalysis.optimal_roi).toBeGreaterThan(0);
+        });
+    });
+
+    describe('Password Reset Verification & Authenticated Password Change', () => {
+        test('Rejects unauthenticated changePassword call', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        mutation {
+                            changePassword(currentPassword: "OldPass123", newPassword: "NewPass123")
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: null },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('UNAUTHENTICATED');
+        });
+
+        test('Rejects resetPassword with invalid verification code', async () => {
+            const testEmail = 'security.check@example.com';
+            await issueResetCode(testEmail);
+
+            const response = await testServer.executeOperation({
+                query: `
+                    mutation {
+                        resetPassword(email: "${testEmail}", code: "000000", newPassword: "NewPassword123")
+                    }
+                `,
+            });
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+
+            await deleteRecord(testEmail);
+        });
+
+        test('Verifies issued 6-digit OTP and enforces single-use consumption', async () => {
+            const testEmail = 'otp.flow@example.com';
+            const { code } = await issueResetCode(testEmail);
+
+            const checkRes = await testServer.executeOperation({
+                query: `
+                    mutation {
+                        verifyResetCode(email: "${testEmail}", code: "${code}")
+                    }
+                `,
+            });
+            expect(checkRes.body.singleResult.errors).toBeUndefined();
+            expect(checkRes.body.singleResult.data.verifyResetCode).toBe(true);
+
+            // Consume token and ensure it cannot be reused
+            const firstConsume = await verifyResetCode(testEmail, code, { consume: true });
+            expect(firstConsume.valid).toBe(true);
+
+            const secondConsume = await verifyResetCode(testEmail, code, { consume: true });
+            expect(secondConsume.valid).toBe(false);
         });
     });
 });

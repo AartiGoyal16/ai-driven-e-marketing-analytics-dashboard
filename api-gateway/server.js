@@ -36,7 +36,7 @@ async function startServer() {
     app.use('/graphql',expressMiddleware(server,{
         context: async({req,res})=>{
             let user=null;
-            const token=req.cookies.token;
+            const token=req.cookies?.token;
 
             if(token){
                 try{

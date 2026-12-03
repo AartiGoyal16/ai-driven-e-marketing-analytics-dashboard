@@ -167,6 +167,11 @@ const typeDefs = `
         bestModel: String!
     }
 
+    type PasswordResetResponse {
+        success: Boolean!
+        message: String!
+    }
+
     type Query {
         getAllCampaigns: [Campaign!]!
         getCampaignsPaged(page: Int, limit: Int, search: String, platform: String, status: String): CampaignConnection!
@@ -216,7 +221,10 @@ const typeDefs = `
 
         register(email: String!, password: String!): User!
         login(email: String!, password: String!): User!
-        resetPassword(email: String!, newPassword: String!): Boolean!
+        requestPasswordReset(email: String!): PasswordResetResponse!
+        verifyResetCode(email: String!, code: String!): Boolean!
+        resetPassword(email: String!, code: String!, newPassword: String!): Boolean!
+        changePassword(currentPassword: String!, newPassword: String!): Boolean!
         logout: Boolean!
     }
 `;

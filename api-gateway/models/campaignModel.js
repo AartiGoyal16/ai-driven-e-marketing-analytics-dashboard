@@ -180,31 +180,47 @@ const getPlatformComparison = async (range) => {
         }
 
         const query = `
+            WITH camp_budgets AS (
+                SELECT platform, SUM(budget) as total_budget
+                FROM campaigns
+                GROUP BY platform
+            ),
+            metrics_agg AS (
+                SELECT 
+                    c.platform,
+                    SUM(m.spend) as total_spend,
+                    SUM(m.impressions) as total_impressions,
+                    SUM(m.clicks) as total_clicks,
+                    SUM(m.conversions) as total_conversions
+                FROM campaigns c
+                JOIN daily_metrics m ON c.id = m.campaign_id
+                WHERE 1=1 ${dateCondition}
+                GROUP BY c.platform
+            )
             SELECT 
-                c.platform,
-                COALESCE(SUM(c.budget), 0) as total_budget,
-                COALESCE(SUM(m.spend), 0) as total_spend,
-                COALESCE(SUM(m.impressions), 0) as total_impressions,
-                COALESCE(SUM(m.clicks), 0) as total_clicks,
-                COALESCE(SUM(m.conversions), 0) as total_conversions,
+                cb.platform,
+                COALESCE(cb.total_budget, 0) as total_budget,
+                COALESCE(ma.total_spend, 0) as total_spend,
+                COALESCE(ma.total_impressions, 0) as total_impressions,
+                COALESCE(ma.total_clicks, 0) as total_clicks,
+                COALESCE(ma.total_conversions, 0) as total_conversions,
                 CASE 
-                    WHEN COALESCE(SUM(m.impressions), 0) > 0 
-                    THEN ROUND((SUM(m.clicks)::numeric / SUM(m.impressions)::numeric) * 100, 2)
+                    WHEN COALESCE(ma.total_impressions, 0) > 0 
+                    THEN ROUND((ma.total_clicks::numeric / ma.total_impressions::numeric) * 100, 2)
                     ELSE 0.00
                 END as avg_ctr,
                 CASE 
-                    WHEN COALESCE(SUM(m.clicks), 0) > 0 
-                    THEN ROUND(SUM(m.spend)::numeric / SUM(m.clicks)::numeric, 2)
+                    WHEN COALESCE(ma.total_clicks, 0) > 0 
+                    THEN ROUND(ma.total_spend::numeric / ma.total_clicks::numeric, 2)
                     ELSE 0.00
                 END as avg_cpc,
                 CASE 
-                    WHEN COALESCE(SUM(m.spend), 0) > 0 
-                    THEN ROUND((SUM(m.conversions)::numeric * 45.0 / SUM(m.spend)::numeric), 2)
+                    WHEN COALESCE(ma.total_spend, 0) > 0 
+                    THEN ROUND((ma.total_conversions::numeric * 45.0 / ma.total_spend::numeric), 2)
                     ELSE 1.45
                 END as avg_roi
-            FROM campaigns c
-            LEFT JOIN daily_metrics m ON c.id = m.campaign_id ${dateCondition}
-            GROUP BY c.platform
+            FROM camp_budgets cb
+            LEFT JOIN metrics_agg ma ON LOWER(cb.platform) = LOWER(ma.platform)
             ORDER BY total_spend DESC;
         `;
         const result = await pool.query(query);

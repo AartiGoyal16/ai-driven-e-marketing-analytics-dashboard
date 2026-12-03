@@ -17,10 +17,13 @@ const {
     createUser,
     getUserByEmail,
     getUserById,
+    getUserAuthById,
     getAllUsers,
     updateUserRole,
     updateUserPassword
 } = require('../models/userModel');
+const { issueResetCode, verifyResetCode } = require('../config/resetTokens');
+const { sendPasswordResetEmail } = require('../config/mailer');
 const {
     savePrediction,
     getPredictionHistory,
@@ -505,20 +508,96 @@ const resolvers = {
             return user;
         },
 
-        resetPassword: async (_, { email, newPassword }) => {
-            const user = await getUserByEmail(email);
-            if (!user) {
-                throw new GraphQLError('No registered user found with this email address.', {
-                    extensions: { code: 'NOT_FOUND' }
+        requestPasswordReset: async (_, { email }) => {
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!email || !emailRegex.test(email.trim())) {
+                throw new GraphQLError('Validation Error: Please provide a valid email address.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
                 });
             }
+
+            const user = await getUserByEmail(email);
+            if (user) {
+                const { code, expiresMinutes } = await issueResetCode(user.email);
+                await sendPasswordResetEmail({
+                    to: user.email,
+                    code,
+                    expiresMinutes
+                });
+            }
+
+            return {
+                success: true,
+                message: 'If an account exists for this email, a 6-digit verification code has been sent.'
+            };
+        },
+
+        verifyResetCode: async (_, { email, code }) => {
+            if (!email || !code) {
+                throw new GraphQLError('Email and verification code are required.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
+            const result = await verifyResetCode(email, code, { consume: false });
+            if (!result.valid) {
+                throw new GraphQLError(result.reason, {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            return true;
+        },
+
+        resetPassword: async (_, { email, code, newPassword }) => {
+            const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/;
+            if (!passwordRegex.test(newPassword || '')) {
+                throw new GraphQLError('Password must be at least 8 characters long and contain at least one letter and one number.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
+            const verification = await verifyResetCode(email, code, { consume: true });
+            if (!verification.valid) {
+                throw new GraphQLError(verification.reason, {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
+            const user = await getUserByEmail(email);
+            if (!user) {
+                throw new GraphQLError('Verification failed for this account.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
+            await updateUserPassword(user.email, newPassword);
+            return true;
+        },
+
+        changePassword: async (_, { currentPassword, newPassword }, context) => {
+            requireAuth(context);
+
+            if (!currentPassword || !newPassword) {
+                throw new GraphQLError('Current password and new password are required.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
             const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/;
             if (!passwordRegex.test(newPassword)) {
                 throw new GraphQLError('Password must be at least 8 characters long and contain at least one letter and one number.', {
                     extensions: { code: 'BAD_USER_INPUT' }
                 });
             }
-            await updateUserPassword(email, newPassword);
+
+            const user = await getUserAuthById(context.user.userId);
+            if (!user || !(await bcrypt.compare(currentPassword, user.password_hash))) {
+                throw new GraphQLError('Current password is incorrect.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
+            await updateUserPassword(user.email, newPassword);
             return true;
         },
 

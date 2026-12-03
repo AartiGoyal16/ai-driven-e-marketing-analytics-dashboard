@@ -30,7 +30,23 @@ const savePrediction = async ({
             predictedClicks, predictedConversions, confidenceScore, actualRoi
         ];
         const result = await pool.query(query, values);
-        return result.rows[0];
+        const r = result.rows[0];
+        return {
+            id: r.id,
+            userId: r.user_id,
+            campaignId: r.campaign_id,
+            platform: r.platform,
+            budget: parseFloat(r.budget),
+            status: r.status,
+            targetAudience: r.target_audience,
+            campaignObjective: r.campaign_objective,
+            predictedRoi: parseFloat(r.predicted_roi),
+            predictedClicks: parseInt(r.predicted_clicks, 10),
+            predictedConversions: parseInt(r.predicted_conversions, 10),
+            confidenceScore: parseFloat(r.confidence_score),
+            actualRoi: r.actual_roi !== null ? parseFloat(r.actual_roi) : null,
+            createdAt: r.created_at
+        };
     } catch (error) {
         console.error('Error saving prediction history:', error);
         throw new Error('Failed to record prediction in database.');

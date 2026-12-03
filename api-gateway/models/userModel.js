@@ -49,6 +49,18 @@ const getUserById = async (id) => {
     }
 };
 
+const getUserAuthById = async (id) => {
+    try {
+        const query = `SELECT id, email, password_hash, role, created_at FROM users WHERE id = $1;`;
+        const result = await pool.query(query, [id]);
+        return result.rows[0];
+    }
+    catch (error) {
+        console.error('Error fetching user auth record by ID:', error);
+        throw new Error('Failed to fetch user credentials');
+    }
+};
+
 const getAllUsers = async () => {
     try {
         const query = `SELECT id, email, role, created_at FROM users ORDER BY created_at DESC;`;
@@ -102,6 +114,7 @@ module.exports = {
     createUser,
     getUserByEmail,
     getUserById,
+    getUserAuthById,
     getAllUsers,
     updateUserRole,
     updateUserPassword

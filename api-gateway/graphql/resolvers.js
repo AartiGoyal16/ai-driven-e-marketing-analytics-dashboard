@@ -490,7 +490,7 @@ const resolvers = {
             });
         },
 
-        register: async (_, { name, email, password }, context) => {
+        register: async (_, { name, jobTitle, company, email, password }, context) => {
             const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             if (!email || !emailRegex.test(email.trim())) {
                 throw new GraphQLError('Validation Error: Please provide a valid email address.', {
@@ -508,7 +508,7 @@ const resolvers = {
                 });
             }
 
-            const newUser = await createUser(email, password, 'user', name);
+            const newUser = await createUser(email, password, 'user', { name, jobTitle, company });
             setAuthCookie(context.res, newUser);
             return newUser;
         },

@@ -4,7 +4,16 @@ import React, { useState } from 'react';
 import { useMutation } from '@apollo/client/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Lock, Mail, Moon, Sparkles, Sun, User as UserIcon } from 'lucide-react';
+import {
+  Briefcase,
+  Building2,
+  Lock,
+  Mail,
+  Moon,
+  Sparkles,
+  Sun,
+  User as UserIcon,
+} from 'lucide-react';
 import { REGISTER_MUTATION } from '@/graphql/authMutations';
 import { useTheme } from '@/components/ThemeProvider';
 
@@ -13,12 +22,16 @@ export default function RegisterPage() {
   const { theme, toggleTheme } = useTheme();
 
   const [name, setName] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
+  const [company, setCompany] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
   const [errors, setErrors] = useState<{
     name?: string;
+    jobTitle?: string;
+    company?: string;
     email?: string;
     password?: string;
     confirmPassword?: string;
@@ -34,6 +47,8 @@ export default function RegisterPage() {
   const validate = () => {
     const newErrors: {
       name?: string;
+      jobTitle?: string;
+      company?: string;
       email?: string;
       password?: string;
       confirmPassword?: string;
@@ -43,6 +58,14 @@ export default function RegisterPage() {
       newErrors.name = 'Full name is required.';
     } else if (name.trim().length < 2) {
       newErrors.name = 'Name must be at least 2 characters long.';
+    }
+
+    if (!jobTitle.trim()) {
+      newErrors.jobTitle = 'Job title is required.';
+    }
+
+    if (!company.trim()) {
+      newErrors.company = 'Company or team name is required.';
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -75,7 +98,13 @@ export default function RegisterPage() {
     if (!validate()) return;
 
     registerUser({
-      variables: { name: name.trim(), email: email.trim(), password },
+      variables: {
+        name: name.trim(),
+        jobTitle: jobTitle.trim(),
+        company: company.trim(),
+        email: email.trim(),
+        password,
+      },
     });
   };
 
@@ -125,6 +154,46 @@ export default function RegisterPage() {
               />
             </div>
             {errors.name && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.name}</p>}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
+                Job Title
+              </label>
+              <div className="relative">
+                <Briefcase className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="e.g. Growth Lead"
+                  className={`w-full pl-10 pr-3 py-3 bg-slate-50 dark:bg-slate-950 border ${
+                    errors.jobTitle ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
+                  } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition text-sm`}
+                />
+              </div>
+              {errors.jobTitle && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.jobTitle}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
+                Company / Team
+              </label>
+              <div className="relative">
+                <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="e.g. Acme Studio"
+                  className={`w-full pl-10 pr-3 py-3 bg-slate-50 dark:bg-slate-950 border ${
+                    errors.company ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
+                  } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition text-sm`}
+                />
+              </div>
+              {errors.company && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.company}</p>}
+            </div>
           </div>
 
           <div>

@@ -150,7 +150,7 @@ export default function SettingsView({
                   {displayName || 'Your Name'}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {jobTitle || 'Role'} • {company || 'Organization'}
+                  {[jobTitle, company].filter(Boolean).join(' • ') || 'Add your job title & team below'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

@@ -92,13 +92,18 @@ export default function ProfileModal({
               {profile.displayName}
             </h2>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {profile.jobTitle} • {profile.company}
+              {[profile.jobTitle, profile.company].filter(Boolean).join(' • ') ||
+                (isAdmin ? 'Platform Administrator' : 'Marketing Member')}
             </p>
           </div>
 
-          {profile.bio && (
+          {profile.bio ? (
             <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
               {profile.bio}
+            </p>
+          ) : (
+            <p className="mt-3 text-xs italic text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-950/40 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-3">
+              No bio added yet. Click Edit Profile to add one.
             </p>
           )}
 
@@ -117,20 +122,20 @@ export default function ProfileModal({
             <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800/80">
               <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
                 <Briefcase className="w-4 h-4 text-indigo-500" />
-                Job Role
+                Job Title
               </span>
               <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {profile.jobTitle}
+                {profile.jobTitle || 'Not specified'}
               </span>
             </div>
 
             <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800/80">
               <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
                 <Building2 className="w-4 h-4 text-emerald-500" />
-                Organization
+                Company / Team
               </span>
               <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {profile.company}
+                {profile.company || 'Not specified'}
               </span>
             </div>
 

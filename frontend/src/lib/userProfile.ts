@@ -57,16 +57,15 @@ export function getDefaultProfile(user: User): UserProfileDetails {
   const backendAccent = user.avatarAccent as AvatarAccent | undefined;
   return {
     displayName: user.name?.trim() || formatDefaultName(user.email),
-    jobTitle: user.jobTitle?.trim() || (user.role === 'admin' ? 'Platform Administrator' : 'Marketing Strategist'),
-    company: user.company?.trim() || 'MarketPulse Analytics',
-    bio: user.bio !== undefined && user.bio !== null
-      ? user.bio
-      : 'Driving data-informed campaign ROI optimization and multi-channel growth forecasting.',
-    avatarAccent: backendAccent && backendAccent in AVATAR_ACCENTS
-      ? backendAccent
-      : user.role === 'admin'
-      ? 'purple'
-      : 'blue',
+    jobTitle: user.jobTitle?.trim() || '',
+    company: user.company?.trim() || '',
+    bio: user.bio !== undefined && user.bio !== null ? user.bio : '',
+    avatarAccent:
+      backendAccent && backendAccent in AVATAR_ACCENTS
+        ? backendAccent
+        : user.role === 'admin'
+        ? 'purple'
+        : 'blue',
   };
 }
 
@@ -83,19 +82,26 @@ export function loadUserProfile(user: User): UserProfileDetails {
     const parsed = JSON.parse(raw) as Partial<UserProfileDetails>;
     return {
       displayName: user.name?.trim() || parsed.displayName?.trim() || backendDefaults.displayName,
-      jobTitle: user.jobTitle?.trim() || parsed.jobTitle?.trim() || backendDefaults.jobTitle,
-      company: user.company?.trim() || parsed.company?.trim() || backendDefaults.company,
-      bio: user.bio !== undefined && user.bio !== null
-        ? user.bio
-        : parsed.bio !== undefined
-        ? parsed.bio
-        : backendDefaults.bio,
+      jobTitle:
+        user.jobTitle !== undefined && user.jobTitle !== null
+          ? user.jobTitle.trim()
+          : parsed.jobTitle?.trim() || backendDefaults.jobTitle,
+      company:
+        user.company !== undefined && user.company !== null
+          ? user.company.trim()
+          : parsed.company?.trim() || backendDefaults.company,
+      bio:
+        user.bio !== undefined && user.bio !== null
+          ? user.bio
+          : parsed.bio !== undefined
+          ? parsed.bio
+          : '',
       avatarAccent:
-        (user.avatarAccent && user.avatarAccent in AVATAR_ACCENTS
+        user.avatarAccent && user.avatarAccent in AVATAR_ACCENTS
           ? (user.avatarAccent as AvatarAccent)
           : parsed.avatarAccent && parsed.avatarAccent in AVATAR_ACCENTS
           ? parsed.avatarAccent
-          : backendDefaults.avatarAccent),
+          : backendDefaults.avatarAccent,
     };
   } catch {
     return backendDefaults;
@@ -105,8 +111,8 @@ export function loadUserProfile(user: User): UserProfileDetails {
 export function saveUserProfile(user: User, profile: UserProfileDetails): UserProfileDetails {
   const sanitized: UserProfileDetails = {
     displayName: profile.displayName.trim() || user.name?.trim() || formatDefaultName(user.email),
-    jobTitle: profile.jobTitle.trim() || (user.role === 'admin' ? 'Platform Administrator' : 'Marketing Strategist'),
-    company: profile.company.trim() || 'MarketPulse Analytics',
+    jobTitle: profile.jobTitle.trim(),
+    company: profile.company.trim(),
     bio: profile.bio.trim(),
     avatarAccent: profile.avatarAccent in AVATAR_ACCENTS ? profile.avatarAccent : 'blue',
   };

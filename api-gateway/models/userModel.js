@@ -16,7 +16,7 @@ const mapUserRow = (row) => {
     };
 };
 
-const createUser = async (email, plainTextPassword, role = 'user', name = null) => {
+const createUser = async (email, plainTextPassword, role = 'user', profile = null) => {
     try {
         const salt = await bcrypt.genSalt(10);
         const passwordHash = await bcrypt.hash(plainTextPassword, salt);
@@ -24,11 +24,15 @@ const createUser = async (email, plainTextPassword, role = 'user', name = null) 
         // Check if this is the very first user in the database, if so make them admin
         const countRes = await pool.query('SELECT COUNT(*) FROM users');
         const assignedRole = parseInt(countRes.rows[0].count, 10) === 0 ? 'admin' : (role || 'user');
-        const cleanName = name && name.trim() ? name.trim() : null;
+
+        const profileObj = typeof profile === 'string' ? { name: profile } : (profile || {});
+        const cleanName = profileObj.name && profileObj.name.trim() ? profileObj.name.trim() : null;
+        const cleanJobTitle = profileObj.jobTitle && profileObj.jobTitle.trim() ? profileObj.jobTitle.trim() : null;
+        const cleanCompany = profileObj.company && profileObj.company.trim() ? profileObj.company.trim() : null;
 
         const query = `
-            INSERT INTO users (name, email, password_hash, role)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO users (name, email, password_hash, role, job_title, company, bio)
+            VALUES ($1, $2, $3, $4, $5, $6, NULL)
             RETURNING id, name, email, role, job_title, company, bio, avatar_accent, created_at;
         `;
 
@@ -37,6 +41,8 @@ const createUser = async (email, plainTextPassword, role = 'user', name = null) 
             email.toLowerCase().trim(),
             passwordHash,
             assignedRole,
+            cleanJobTitle,
+            cleanCompany,
         ]);
         return mapUserRow(result.rows[0]);
     } catch (error) {

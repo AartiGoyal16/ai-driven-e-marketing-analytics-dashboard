@@ -17,8 +17,20 @@ export const LOGIN_MUTATION = gql`
 `;
 
 export const REGISTER_MUTATION = gql`
-  mutation Register($name: String, $email: String!, $password: String!) {
-    register(name: $name, email: $email, password: $password) {
+  mutation Register(
+    $name: String
+    $jobTitle: String
+    $company: String
+    $email: String!
+    $password: String!
+  ) {
+    register(
+      name: $name
+      jobTitle: $jobTitle
+      company: $company
+      email: $email
+      password: $password
+    ) {
       id
       name
       email

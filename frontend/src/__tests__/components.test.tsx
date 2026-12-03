@@ -319,14 +319,19 @@ describe('Sidebar, Profile, Settings & Theme', () => {
     });
   });
 
-  it('uses backend user.name instead of email when loading default profile', () => {
+  it('uses backend user.name, jobTitle, company and leaves bio blank by default', () => {
     const profile = loadUserProfile({
       id: '99',
       name: 'Priya Sharma',
+      jobTitle: 'Performance Marketer',
+      company: 'Pixel Growth',
       email: 'psharma1999@example.com',
       role: 'user',
     });
 
     expect(profile.displayName).toBe('Priya Sharma');
+    expect(profile.jobTitle).toBe('Performance Marketer');
+    expect(profile.company).toBe('Pixel Growth');
+    expect(profile.bio).toBe('');
   });
 });

@@ -26,6 +26,7 @@ export const REQUEST_PASSWORD_RESET_MUTATION = gql`
     requestPasswordReset(email: $email) {
       success
       message
+      deliveryMode
     }
   }
 `;

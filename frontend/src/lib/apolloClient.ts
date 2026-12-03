@@ -22,7 +22,11 @@ const errorLink = new ErrorLink(({ error }) => {
 
           // Redirect to login if not already on public auth pages
           const pathname = window.location.pathname;
-          if (!pathname.startsWith('/login') && !pathname.startsWith('/register')) {
+          if (
+            !pathname.startsWith('/login') &&
+            !pathname.startsWith('/register') &&
+            !pathname.startsWith('/forgot-password')
+          ) {
             window.location.replace('/login?reason=expired');
           }
         }

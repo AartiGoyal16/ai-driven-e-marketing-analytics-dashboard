@@ -517,18 +517,35 @@ const resolvers = {
             }
 
             const user = await getUserByEmail(email);
-            if (user) {
-                const { code, expiresMinutes } = await issueResetCode(user.email);
-                await sendPasswordResetEmail({
+            if (!user) {
+                throw new GraphQLError('No registered account found with this email address.', {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+
+            const { code, expiresMinutes } = await issueResetCode(user.email);
+            let delivery;
+            try {
+                delivery = await sendPasswordResetEmail({
                     to: user.email,
                     code,
                     expiresMinutes
                 });
+            } catch (mailErr) {
+                console.error('Failed to send password reset email:', mailErr);
+                throw new GraphQLError('Could not send verification email. Check SMTP configuration in api-gateway/.env.', {
+                    extensions: { code: 'INTERNAL_SERVER_ERROR' }
+                });
             }
+
+            const message = delivery.deliveredVia === 'smtp'
+                ? `Verification code sent to ${user.email}. Please check your inbox and spam folder.`
+                : 'SMTP is not configured on the server yet. In development mode, check the API Gateway terminal log for your 6-digit verification code.';
 
             return {
                 success: true,
-                message: 'If an account exists for this email, a 6-digit verification code has been sent.'
+                message,
+                deliveryMode: delivery.deliveredVia
             };
         },
 

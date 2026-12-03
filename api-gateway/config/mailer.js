@@ -1,20 +1,36 @@
 const nodemailer = require('nodemailer');
 
+const isPlaceholder = (val) => {
+    if (!val) return true;
+    const lower = String(val).trim().toLowerCase();
+    return (
+        lower === 'smtp.example.com' ||
+        lower === 'your-email@example.com' ||
+        lower === 'your-smtp-app-password' ||
+        lower === 'your-gmail@gmail.com'
+    );
+};
+
 const hasSmtpConfig = () =>
-    Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+    !isPlaceholder(process.env.SMTP_HOST) &&
+    !isPlaceholder(process.env.SMTP_USER) &&
+    !isPlaceholder(process.env.SMTP_PASS);
 
 const createTransporter = () => {
+    const host = process.env.SMTP_HOST.trim();
     const port = parseInt(process.env.SMTP_PORT || '587', 10);
     const secure = process.env.SMTP_SECURE === 'true' || port === 465;
+    const user = process.env.SMTP_USER.trim();
+    // Google App Passwords are often copied with spaces ("xxxx xxxx xxxx xxxx")
+    const pass = host.toLowerCase().includes('gmail')
+        ? process.env.SMTP_PASS.replace(/\s+/g, '')
+        : process.env.SMTP_PASS.trim();
 
     return nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
+        host,
         port,
         secure,
-        auth: {
-            user: process.env.SMTP_USER,
-            pass: process.env.SMTP_PASS,
-        },
+        auth: { user, pass },
     });
 };
 
@@ -50,7 +66,8 @@ const sendPasswordResetEmail = async ({ to, code, expiresMinutes = 10 }) => {
 
     if (hasSmtpConfig()) {
         const transporter = createTransporter();
-        await transporter.sendMail({ from, to, subject, text, html });
+        const info = await transporter.sendMail({ from, to, subject, text, html });
+        console.info(`[MAILER] Verification email sent to ${to} (messageId=${info.messageId})`);
         return { deliveredVia: 'smtp' };
     }
 

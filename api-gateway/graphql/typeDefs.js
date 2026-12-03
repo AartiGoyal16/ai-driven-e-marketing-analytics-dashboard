@@ -170,6 +170,7 @@ const typeDefs = `
     type PasswordResetResponse {
         success: Boolean!
         message: String!
+        deliveryMode: String
     }
 
     type Query {

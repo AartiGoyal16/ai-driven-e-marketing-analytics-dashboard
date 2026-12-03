@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation } from '@apollo/client/react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -34,6 +34,9 @@ export default function ForgotPasswordPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [apiErrorMessage, setApiErrorMessage] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [isResendRequest, setIsResendRequest] = useState(false);
 
   const [errors, setErrors] = useState<{
     email?: string;
@@ -42,33 +45,56 @@ export default function ForgotPasswordPage() {
     confirmPassword?: string;
   }>({});
 
-  const [requestReset, { loading: requesting, error: requestError }] = useMutation<{
-    requestPasswordReset: { success: boolean; message: string };
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const [requestReset, { loading: requesting }] = useMutation<{
+    requestPasswordReset: { success: boolean; message: string; deliveryMode?: string | null };
   }>(REQUEST_PASSWORD_RESET_MUTATION, {
     onCompleted: (data) => {
-      setInfoNotice(
+      setApiErrorMessage(null);
+      const baseMsg =
         data?.requestPasswordReset?.message ||
-          'If an account exists for this email, a 6-digit verification code has been sent.'
+        'Verification code sent. Please check your email.';
+      setInfoNotice(
+        isResendRequest ? `New OTP issued: ${baseMsg}` : baseMsg
       );
+      setIsResendRequest(false);
+      setResendCooldown(30);
       setStep('verify');
+    },
+    onError: (err) => {
+      setIsResendRequest(false);
+      setApiErrorMessage(err.message);
     },
   });
 
-  const [verifyCode, { loading: verifying, error: verifyError }] = useMutation(
+  const [verifyCode, { loading: verifying }] = useMutation(
     VERIFY_RESET_CODE_MUTATION,
     {
       onCompleted: () => {
+        setApiErrorMessage(null);
         setInfoNotice('Email verified. You can now set a new password.');
         setStep('password');
+      },
+      onError: (err) => {
+        setApiErrorMessage(err.message);
       },
     }
   );
 
-  const [resetPasswordMutation, { loading: resetting, error: resetError }] = useMutation(
+  const [resetPasswordMutation, { loading: resetting }] = useMutation(
     RESET_PASSWORD_MUTATION,
     {
       onCompleted: () => {
+        setApiErrorMessage(null);
         setStep('success');
+      },
+      onError: (err) => {
+        setApiErrorMessage(err.message);
       },
     }
   );
@@ -116,19 +142,32 @@ export default function ForgotPasswordPage() {
   const handleRequestCode = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateEmail()) return;
+    setApiErrorMessage(null);
     setInfoNotice(null);
+    setIsResendRequest(false);
+    requestReset({ variables: { email: email.trim() } });
+  };
+
+  const handleResendCode = () => {
+    if (requesting || resendCooldown > 0) return;
+    setApiErrorMessage(null);
+    setErrors({});
+    setCode('');
+    setIsResendRequest(true);
     requestReset({ variables: { email: email.trim() } });
   };
 
   const handleVerifyCode = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateCode()) return;
+    setApiErrorMessage(null);
     verifyCode({ variables: { email: email.trim(), code: code.trim() } });
   };
 
   const handleResetPassword = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validatePassword()) return;
+    setApiErrorMessage(null);
     resetPasswordMutation({
       variables: {
         email: email.trim(),
@@ -138,7 +177,6 @@ export default function ForgotPasswordPage() {
     });
   };
 
-  const activeApiError = requestError || verifyError || resetError;
   const stepIndex = step === 'email' ? 1 : step === 'verify' ? 2 : 3;
 
   return (
@@ -216,15 +254,15 @@ export default function ForgotPasswordPage() {
           </div>
         ) : (
           <>
-            {infoNotice && !activeApiError && (
+            {infoNotice && !apiErrorMessage && (
               <div className="mb-4 p-3 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-500/40 rounded-xl text-blue-700 dark:text-blue-200 text-xs">
                 {infoNotice}
               </div>
             )}
 
-            {activeApiError && (
+            {apiErrorMessage && (
               <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-900/50 border border-rose-200 dark:border-rose-500/50 rounded-xl text-rose-700 dark:text-rose-200 text-xs">
-                {activeApiError.message}
+                {apiErrorMessage}
               </div>
             )}
 
@@ -296,6 +334,8 @@ export default function ForgotPasswordPage() {
                       setStep('email');
                       setCode('');
                       setErrors({});
+                      setApiErrorMessage(null);
+                      setInfoNotice(null);
                     }}
                     className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition"
                   >
@@ -305,12 +345,16 @@ export default function ForgotPasswordPage() {
 
                   <button
                     type="button"
-                    disabled={requesting}
-                    onClick={() => requestReset({ variables: { email: email.trim() } })}
-                    className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                    disabled={requesting || resendCooldown > 0}
+                    onClick={handleResendCode}
+                    className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline disabled:text-slate-400 disabled:no-underline font-medium"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Resend Code
+                    <RefreshCw className={`w-3.5 h-3.5 ${requesting ? 'animate-spin' : ''}`} />
+                    {requesting
+                      ? 'Resending...'
+                      : resendCooldown > 0
+                      ? `Resend in ${resendCooldown}s`
+                      : 'Resend Code'}
                   </button>
                 </div>
               </form>

@@ -54,7 +54,7 @@ import {
   ME_QUERY,
   LOGOUT_MUTATION,
 } from '@/graphql/campaignMutations';
-import { CHANGE_PASSWORD_MUTATION } from '@/graphql/authMutations';
+import { CHANGE_PASSWORD_MUTATION, UPDATE_PROFILE_MUTATION } from '@/graphql/authMutations';
 import {
   Campaign,
   CampaignsData,
@@ -131,7 +131,7 @@ export default function DashboardPage() {
   const [predSavedNotice, setPredSavedNotice] = useState<string | null>(null);
 
   // Authentication Guard
-  const { data: meData, loading: meLoading, error: meError } = useQuery<MeData>(ME_QUERY, {
+  const { data: meData, loading: meLoading, error: meError, refetch: refetchMe } = useQuery<MeData>(ME_QUERY, {
     fetchPolicy: 'network-only',
   });
 
@@ -211,6 +211,7 @@ export default function DashboardPage() {
   });
 
   const [changePasswordMutation] = useMutation(CHANGE_PASSWORD_MUTATION);
+  const [updateProfileMutation] = useMutation(UPDATE_PROFILE_MUTATION);
 
   const handlePredictSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -317,9 +318,23 @@ export default function DashboardPage() {
   const userProfile = profileOverride || loadUserProfile(currentUser);
   const currentMeta = TAB_META[activeTab];
 
-  const handleSaveProfile = (updated: UserProfileDetails) => {
+  const handleSaveProfile = async (updated: UserProfileDetails) => {
     const saved = saveUserProfile(currentUser, updated);
     setProfileOverride(saved);
+    try {
+      await updateProfileMutation({
+        variables: {
+          name: saved.displayName,
+          jobTitle: saved.jobTitle,
+          company: saved.company,
+          bio: saved.bio,
+          avatarAccent: saved.avatarAccent,
+        },
+      });
+      await refetchMe();
+    } catch (err) {
+      console.warn('Profile saved locally; backend sync failed:', err);
+    }
   };
 
   return (

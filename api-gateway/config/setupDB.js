@@ -27,11 +27,23 @@ const setupDatabase = async () => {
         const createSchemaSql = `
             CREATE TABLE IF NOT EXISTS users (
                 id SERIAL PRIMARY KEY,
+                name VARCHAR(255),
                 email VARCHAR(255) UNIQUE NOT NULL,
                 password_hash VARCHAR(255) NOT NULL,
                 role VARCHAR(50) DEFAULT 'user',
+                job_title VARCHAR(255),
+                company VARCHAR(255),
+                bio TEXT,
+                avatar_accent VARCHAR(50) DEFAULT 'blue',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            ALTER TABLE users
+                ADD COLUMN IF NOT EXISTS name VARCHAR(255),
+                ADD COLUMN IF NOT EXISTS job_title VARCHAR(255),
+                ADD COLUMN IF NOT EXISTS company VARCHAR(255),
+                ADD COLUMN IF NOT EXISTS bio TEXT,
+                ADD COLUMN IF NOT EXISTS avatar_accent VARCHAR(50) DEFAULT 'blue';
 
             CREATE TABLE IF NOT EXISTS campaigns (
                 id SERIAL PRIMARY KEY,

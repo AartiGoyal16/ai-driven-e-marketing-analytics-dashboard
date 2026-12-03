@@ -206,6 +206,7 @@ export const GET_ALL_USERS = gql`
   query GetAllUsers {
     getAllUsers {
       id
+      name
       email
       role
       created_at
@@ -328,8 +329,13 @@ export const ME_QUERY = gql`
   query Me {
     me {
       id
+      name
       email
       role
+      jobTitle
+      company
+      bio
+      avatarAccent
       created_at
     }
   }

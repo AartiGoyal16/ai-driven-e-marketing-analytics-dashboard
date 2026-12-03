@@ -1,7 +1,12 @@
 export interface User {
   id: string;
+  name?: string | null;
   email: string;
   role: string;
+  jobTitle?: string | null;
+  company?: string | null;
+  bio?: string | null;
+  avatarAccent?: string | null;
   created_at?: string;
 }
 

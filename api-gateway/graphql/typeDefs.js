@@ -38,8 +38,13 @@ const typeDefs = `
 
     type User {
         id: ID!
+        name: String
         email: String!
         role: String!
+        jobTitle: String
+        company: String
+        bio: String
+        avatarAccent: String
         created_at: DateTime
     }
 
@@ -219,8 +224,9 @@ const typeDefs = `
         updateActualRoi(id: ID!, actualRoi: Float!): PredictionHistory!
 
         updateUserRole(id: ID!, role: String!): User!
+        updateProfile(name: String!, jobTitle: String, company: String, bio: String, avatarAccent: String): User!
 
-        register(email: String!, password: String!): User!
+        register(name: String, email: String!, password: String!): User!
         login(email: String!, password: String!): User!
         requestPasswordReset(email: String!): PasswordResetResponse!
         verifyResetCode(email: String!, code: String!): Boolean!

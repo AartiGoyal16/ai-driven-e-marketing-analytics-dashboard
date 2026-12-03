@@ -54,12 +54,19 @@ export function formatDefaultName(email?: string): string {
 }
 
 export function getDefaultProfile(user: User): UserProfileDetails {
+  const backendAccent = user.avatarAccent as AvatarAccent | undefined;
   return {
-    displayName: formatDefaultName(user.email),
-    jobTitle: user.role === 'admin' ? 'Platform Administrator' : 'Marketing Strategist',
-    company: 'MarketPulse Analytics',
-    bio: 'Driving data-informed campaign ROI optimization and multi-channel growth forecasting.',
-    avatarAccent: user.role === 'admin' ? 'purple' : 'blue',
+    displayName: user.name?.trim() || formatDefaultName(user.email),
+    jobTitle: user.jobTitle?.trim() || (user.role === 'admin' ? 'Platform Administrator' : 'Marketing Strategist'),
+    company: user.company?.trim() || 'MarketPulse Analytics',
+    bio: user.bio !== undefined && user.bio !== null
+      ? user.bio
+      : 'Driving data-informed campaign ROI optimization and multi-channel growth forecasting.',
+    avatarAccent: backendAccent && backendAccent in AVATAR_ACCENTS
+      ? backendAccent
+      : user.role === 'admin'
+      ? 'purple'
+      : 'blue',
   };
 }
 
@@ -68,27 +75,36 @@ function getProfileStorageKey(user: User): string {
 }
 
 export function loadUserProfile(user: User): UserProfileDetails {
-  const fallback = getDefaultProfile(user);
-  if (typeof window === 'undefined') return fallback;
+  const backendDefaults = getDefaultProfile(user);
+  if (typeof window === 'undefined') return backendDefaults;
   try {
     const raw = localStorage.getItem(getProfileStorageKey(user));
-    if (!raw) return fallback;
+    if (!raw) return backendDefaults;
     const parsed = JSON.parse(raw) as Partial<UserProfileDetails>;
     return {
-      displayName: parsed.displayName?.trim() || fallback.displayName,
-      jobTitle: parsed.jobTitle?.trim() || fallback.jobTitle,
-      company: parsed.company?.trim() || fallback.company,
-      bio: parsed.bio !== undefined ? parsed.bio : fallback.bio,
-      avatarAccent: parsed.avatarAccent && parsed.avatarAccent in AVATAR_ACCENTS ? parsed.avatarAccent : fallback.avatarAccent,
+      displayName: user.name?.trim() || parsed.displayName?.trim() || backendDefaults.displayName,
+      jobTitle: user.jobTitle?.trim() || parsed.jobTitle?.trim() || backendDefaults.jobTitle,
+      company: user.company?.trim() || parsed.company?.trim() || backendDefaults.company,
+      bio: user.bio !== undefined && user.bio !== null
+        ? user.bio
+        : parsed.bio !== undefined
+        ? parsed.bio
+        : backendDefaults.bio,
+      avatarAccent:
+        (user.avatarAccent && user.avatarAccent in AVATAR_ACCENTS
+          ? (user.avatarAccent as AvatarAccent)
+          : parsed.avatarAccent && parsed.avatarAccent in AVATAR_ACCENTS
+          ? parsed.avatarAccent
+          : backendDefaults.avatarAccent),
     };
   } catch {
-    return fallback;
+    return backendDefaults;
   }
 }
 
 export function saveUserProfile(user: User, profile: UserProfileDetails): UserProfileDetails {
   const sanitized: UserProfileDetails = {
-    displayName: profile.displayName.trim() || formatDefaultName(user.email),
+    displayName: profile.displayName.trim() || user.name?.trim() || formatDefaultName(user.email),
     jobTitle: profile.jobTitle.trim() || (user.role === 'admin' ? 'Platform Administrator' : 'Marketing Strategist'),
     company: profile.company.trim() || 'MarketPulse Analytics',
     bio: profile.bio.trim(),

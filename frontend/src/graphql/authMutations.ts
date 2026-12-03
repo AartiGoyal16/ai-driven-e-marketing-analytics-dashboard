@@ -5,18 +5,56 @@ export const LOGIN_MUTATION = gql`
   mutation Login($email: String!, $password: String!) {
     login(email: $email, password: $password) {
       id
+      name
       email
       role
+      jobTitle
+      company
+      bio
+      avatarAccent
     }
   }
 `;
 
 export const REGISTER_MUTATION = gql`
-  mutation Register($email: String!, $password: String!) {
-    register(email: $email, password: $password) {
+  mutation Register($name: String, $email: String!, $password: String!) {
+    register(name: $name, email: $email, password: $password) {
       id
+      name
       email
       role
+      jobTitle
+      company
+      bio
+      avatarAccent
+    }
+  }
+`;
+
+export const UPDATE_PROFILE_MUTATION = gql`
+  mutation UpdateProfile(
+    $name: String!
+    $jobTitle: String
+    $company: String
+    $bio: String
+    $avatarAccent: String
+  ) {
+    updateProfile(
+      name: $name
+      jobTitle: $jobTitle
+      company: $company
+      bio: $bio
+      avatarAccent: $avatarAccent
+    ) {
+      id
+      name
+      email
+      role
+      jobTitle
+      company
+      bio
+      avatarAccent
+      created_at
     }
   }
 `;

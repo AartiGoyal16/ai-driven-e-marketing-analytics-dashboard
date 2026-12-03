@@ -8,7 +8,7 @@ import Sidebar from '@/components/Sidebar';
 import ProfileModal from '@/components/ProfileModal';
 import SettingsView from '@/components/SettingsView';
 import { ThemeProvider, useTheme } from '@/components/ThemeProvider';
-import { UserProfileDetails } from '@/lib/userProfile';
+import { loadUserProfile, UserProfileDetails } from '@/lib/userProfile';
 
 const mockUser = {
   id: '42',
@@ -268,5 +268,16 @@ describe('Sidebar, Profile, Settings & Theme', () => {
       expect(onChangePassword).toHaveBeenCalledWith('OldPass123', 'NewPass123');
       expect(screen.getByText(/password updated successfully/i)).toBeDefined();
     });
+  });
+
+  it('uses backend user.name instead of email when loading default profile', () => {
+    const profile = loadUserProfile({
+      id: '99',
+      name: 'Priya Sharma',
+      email: 'psharma1999@example.com',
+      role: 'user',
+    });
+
+    expect(profile.displayName).toBe('Priya Sharma');
   });
 });

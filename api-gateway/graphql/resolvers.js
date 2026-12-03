@@ -20,6 +20,7 @@ const {
     getUserAuthById,
     getAllUsers,
     updateUserRole,
+    updateUserProfile,
     updateUserPassword
 } = require('../models/userModel');
 const { issueResetCode, verifyResetCode } = require('../config/resetTokens');
@@ -473,7 +474,23 @@ const resolvers = {
             return await updateUserRole(id, role);
         },
 
-        register: async (_, { email, password }, context) => {
+        updateProfile: async (_, { name, jobTitle, company, bio, avatarAccent }, context) => {
+            requireAuth(context);
+            if (!name || !name.trim()) {
+                throw new GraphQLError('Validation Error: Display name cannot be empty.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            return await updateUserProfile(context.user.userId, {
+                name,
+                jobTitle,
+                company,
+                bio,
+                avatarAccent
+            });
+        },
+
+        register: async (_, { name, email, password }, context) => {
             const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             if (!email || !emailRegex.test(email.trim())) {
                 throw new GraphQLError('Validation Error: Please provide a valid email address.', {
@@ -485,8 +502,13 @@ const resolvers = {
                     extensions: { code: 'BAD_USER_INPUT' }
                 });
             }
+            if (name !== undefined && name !== null && name.trim().length === 0) {
+                throw new GraphQLError('Validation Error: Full name cannot be empty.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
 
-            const newUser = await createUser(email, password);
+            const newUser = await createUser(email, password, 'user', name);
             setAuthCookie(context.res, newUser);
             return newUser;
         },

@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useMutation } from '@apollo/client/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Lock, Mail, Moon, Sparkles, Sun } from 'lucide-react';
+import { Lock, Mail, Moon, Sparkles, Sun, User as UserIcon } from 'lucide-react';
 import { REGISTER_MUTATION } from '@/graphql/authMutations';
 import { useTheme } from '@/components/ThemeProvider';
 
@@ -12,11 +12,13 @@ export default function RegisterPage() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
 
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
   const [errors, setErrors] = useState<{
+    name?: string;
     email?: string;
     password?: string;
     confirmPassword?: string;
@@ -30,7 +32,18 @@ export default function RegisterPage() {
   });
 
   const validate = () => {
-    const newErrors: { email?: string; password?: string; confirmPassword?: string } = {};
+    const newErrors: {
+      name?: string;
+      email?: string;
+      password?: string;
+      confirmPassword?: string;
+    } = {};
+
+    if (!name.trim()) {
+      newErrors.name = 'Full name is required.';
+    } else if (name.trim().length < 2) {
+      newErrors.name = 'Name must be at least 2 characters long.';
+    }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!email) {
@@ -62,7 +75,7 @@ export default function RegisterPage() {
     if (!validate()) return;
 
     registerUser({
-      variables: { email, password },
+      variables: { name: name.trim(), email: email.trim(), password },
     });
   };
 
@@ -95,6 +108,25 @@ export default function RegisterPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
+              Full Name
+            </label>
+            <div className="relative">
+              <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Aarti Goyal"
+                className={`w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-950 border ${
+                  errors.name ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
+                } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
+              />
+            </div>
+            {errors.name && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.name}</p>}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
               Email Address

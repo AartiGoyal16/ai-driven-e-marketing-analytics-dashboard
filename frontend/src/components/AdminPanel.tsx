@@ -109,6 +109,7 @@ export default function AdminPanel() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 text-[10px] uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
               <tr>
+                <th className="py-3 px-4">Name</th>
                 <th className="py-3 px-4">User Email</th>
                 <th className="py-3 px-4">Role</th>
                 <th className="py-3 px-4">Account Created</th>
@@ -118,20 +119,23 @@ export default function AdminPanel() {
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 bg-white dark:bg-slate-950/40">
               {usersLoading ? (
                 <tr>
-                  <td colSpan={4} className="py-6 text-center text-slate-500">
+                  <td colSpan={5} className="py-6 text-center text-slate-500">
                     Loading accounts...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-6 text-center text-slate-500">
+                  <td colSpan={5} className="py-6 text-center text-slate-500">
                     No users found.
                   </td>
                 </tr>
               ) : (
                 users.map((u: User) => (
                   <tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition">
-                    <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{u.email}</td>
+                    <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
+                      {u.name || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-slate-600 dark:text-slate-300">{u.email}</td>
                     <td className="py-3 px-4">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${

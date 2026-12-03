@@ -259,5 +259,47 @@ describe('API Gateway GraphQL & Security Suite', () => {
             const secondConsume = await verifyResetCode(testEmail, code, { consume: true });
             expect(secondConsume.valid).toBe(false);
         });
+        test('Rejects unauthenticated updateProfile call', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        mutation {
+                            updateProfile(name: "Aarti Goyal") {
+                                id
+                                name
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: null },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('UNAUTHENTICATED');
+        });
+
+        test('Validates updateProfile rejects empty display name', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        mutation {
+                            updateProfile(name: "   ") {
+                                id
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'user', email: 'user@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeDefined();
+            expect(response.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+        });
     });
 });

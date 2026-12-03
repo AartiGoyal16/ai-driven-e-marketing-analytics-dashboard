@@ -161,3 +161,38 @@ npm test
 cd frontend
 npm test
 ```
+
+---
+
+## 📦 Kaggle Dataset Integration (Placeholder & Workflow)
+
+The platform is pre-configured to ingest an external marketing campaign dataset from Kaggle once selected, without deleting or overwriting existing `historical_demo` or `preview_tracking` records.
+
+### 1. Reserved Placeholders & Directory
+
+- **Expected CSV Directory**: [`data/external/kaggle/`](data/external/kaggle/README.md)
+- **Column Mapping Template**: [`data/external/kaggle/mapping.example.json`](data/external/kaggle/mapping.example.json)
+- **Reserved Environment Variables** (see `.env.example`, `api-gateway/.env.example`, `ml-engine/.env.example`):
+  - `KAGGLE_DATASET_URL`: Placeholder for the selected Kaggle dataset URL.
+  - `KAGGLE_DATASET_FILE`: Filename of the downloaded CSV inside `data/external/kaggle/`.
+  - `DATA_SOURCE`: Source identifier (`historical_demo`, `kaggle_import`, or `preview_tracking`).
+  - `DATASET_VERSION`: Version or import tag (e.g. `v1-kaggle-2026-12`).
+  - `MODEL_VERSION`: Model identifier used to version Redis prediction cache keys.
+
+### 2. How to Integrate a Kaggle Dataset Later
+
+1. Download your chosen Kaggle CSV into `data/external/kaggle/<your-file>.csv`.
+2. Copy `data/external/kaggle/mapping.example.json` to `data/external/kaggle/mapping.json` and map the CSV column headers to internal fields (`null` for absent columns).
+3. Run the **ML Schema Suitability Report** (read-only; does not alter or retrain the active model):
+   ```bash
+   cd ml-engine
+   venv\Scripts\python.exe dataset_validator.py --file ../data/external/kaggle/<your-file>.csv --mapping ../data/external/kaggle/mapping.json
+   ```
+4. Dry-run and then import validated records into PostgreSQL via the ingestion pipeline:
+   ```bash
+   cd api-gateway
+   node scripts/ingestKaggleCsv.js --file <your-file>.csv --mapping ../data/external/kaggle/mapping.json --source kaggle_import --version v1-kaggle --dry-run
+   node scripts/ingestKaggleCsv.js --file <your-file>.csv --mapping ../data/external/kaggle/mapping.json --source kaggle_import --version v1-kaggle
+   ```
+
+Every imported campaign, daily metric, and audit entry retains `data_source`, `dataset_version`, and `imported_at` provenance and is labeled distinctly on the dashboard.

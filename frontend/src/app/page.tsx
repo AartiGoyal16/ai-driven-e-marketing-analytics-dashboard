@@ -34,6 +34,7 @@ import ExportModal from '@/components/ExportModal';
 import Sidebar, { DashboardTab } from '@/components/Sidebar';
 import ProfileModal from '@/components/ProfileModal';
 import SettingsView from '@/components/SettingsView';
+import DataSourceBadge from '@/components/DataSourceBadge';
 import {
   loadUserProfile,
   saveUserProfile,
@@ -107,6 +108,7 @@ export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [dataSourceFilter, setDataSourceFilter] = useState<string>('All');
 
   // Date Filtering State
   const [dateRange, setDateRange] = useState<'all' | 'today' | '7d' | '30d' | 'custom'>('7d');
@@ -143,7 +145,12 @@ export default function DashboardPage() {
   // Primary Queries
   const { data: campaignsData, loading: campaignsLoading, refetch: refetchCampaigns } = useQuery<CampaignsData>(
     GET_ALL_CAMPAIGNS,
-    { fetchPolicy: 'cache-and-network' }
+    {
+      variables: {
+        dataSource: dataSourceFilter !== 'All' ? dataSourceFilter : undefined,
+      },
+      fetchPolicy: 'cache-and-network',
+    }
   );
 
   const { data: metricsData, refetch: refetchMetrics } = useQuery<DailyMetricsData>(GET_DAILY_METRICS, {
@@ -151,12 +158,16 @@ export default function DashboardPage() {
       range: dateRange !== 'custom' ? dateRange : undefined,
       startDate: dateRange === 'custom' && customStart ? customStart : undefined,
       endDate: dateRange === 'custom' && customEnd ? customEnd : undefined,
+      dataSource: dataSourceFilter !== 'All' ? dataSourceFilter : undefined,
     },
     fetchPolicy: 'cache-and-network',
   });
 
   const { data: platformCompData } = useQuery<PlatformComparisonData>(GET_PLATFORM_COMPARISON, {
-    variables: { range: dateRange !== 'custom' ? dateRange : undefined },
+    variables: {
+      range: dateRange !== 'custom' ? dateRange : undefined,
+      dataSource: dataSourceFilter !== 'All' ? dataSourceFilter : undefined,
+    },
     fetchPolicy: 'cache-and-network',
   });
 
@@ -521,6 +532,18 @@ export default function DashboardPage() {
                     <option value="paused">Paused</option>
                     <option value="completed">Completed</option>
                   </select>
+
+                  <select
+                    value={dataSourceFilter}
+                    onChange={(e) => setDataSourceFilter(e.target.value)}
+                    aria-label="Filter by data source"
+                    className="px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
+                  >
+                    <option value="All">All Data Sources</option>
+                    <option value="historical_demo">Historical Demo</option>
+                    <option value="kaggle_import">Kaggle Import</option>
+                    <option value="preview_tracking">Live Preview</option>
+                  </select>
                 </div>
 
                 <button
@@ -558,6 +581,7 @@ export default function DashboardPage() {
                           <th className="py-4 px-6">Platform</th>
                           <th className="py-4 px-6">Budget ($ USD)</th>
                           <th className="py-4 px-6">Status</th>
+                          <th className="py-4 px-6">Source</th>
                           <th className="py-4 px-6">Created Date</th>
                           <th className="py-4 px-6 text-right">Actions</th>
                         </tr>
@@ -594,6 +618,9 @@ export default function DashboardPage() {
                               >
                                 {c.status}
                               </span>
+                            </td>
+                            <td className="py-4 px-6">
+                              <DataSourceBadge source={c.dataSource} version={c.datasetVersion} />
                             </td>
                             <td className="py-4 px-6 text-xs text-slate-500 dark:text-slate-400">
                               {c.created_at ? new Date(Number(c.created_at) || c.created_at).toLocaleDateString() : 'N/A'}
@@ -691,6 +718,22 @@ export default function DashboardPage() {
                     />
                   </div>
                 )}
+
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                    Source:
+                  </span>
+                  <select
+                    value={dataSourceFilter}
+                    onChange={(e) => setDataSourceFilter(e.target.value)}
+                    className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white outline-none"
+                  >
+                    <option value="All">All Sources</option>
+                    <option value="historical_demo">Historical Demo</option>
+                    <option value="kaggle_import">Kaggle Import</option>
+                    <option value="preview_tracking">Live Preview</option>
+                  </select>
+                </div>
               </div>
 
               <AnalyticsCharts metrics={metrics} platformData={platformComparisons} />
@@ -735,7 +778,14 @@ export default function DashboardPage() {
                           <td className="py-3 px-4 font-mono text-emerald-600 dark:text-emerald-400">{p.avgCtr}%</td>
                           <td className="py-3 px-4 font-mono text-amber-600 dark:text-amber-400">${p.avgCpc}</td>
                           <td className="py-3 px-4 font-mono text-purple-600 dark:text-purple-400">{p.totalConversions}</td>
-                          <td className="py-3 px-4 font-mono text-emerald-600 dark:text-emerald-400 font-bold">{p.avgRoi.toFixed(2)}x</td>
+                          <td className="py-3 px-4 font-mono text-emerald-600 dark:text-emerald-400 font-bold">
+                            {p.avgRoi.toFixed(2)}x
+                            {p.roiSource === 'estimated_benchmark' && (
+                              <span className="ml-1 text-[9px] font-sans font-normal text-slate-400">
+                                (est.)
+                              </span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

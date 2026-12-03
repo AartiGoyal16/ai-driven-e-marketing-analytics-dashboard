@@ -5,6 +5,7 @@ import { useQuery, useMutation } from '@apollo/client/react';
 import { Check, History, X } from 'lucide-react';
 import { GET_PREDICTION_HISTORY, GET_PREDICTION_STATS, UPDATE_ACTUAL_ROI_MUTATION } from '@/graphql/campaignMutations';
 import { PredictionStatsData, PredictionHistoryData, PredictionHistoryItem } from '@/types/graphql';
+import DataSourceBadge from '@/components/DataSourceBadge';
 
 export default function PredictionHistoryTracker() {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -80,6 +81,7 @@ export default function PredictionHistoryTracker() {
           <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 text-[10px] uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
             <tr>
               <th className="py-3 px-4">Platform</th>
+              <th className="py-3 px-4">Source</th>
               <th className="py-3 px-4">Budget</th>
               <th className="py-3 px-4">Predicted ROI</th>
               <th className="py-3 px-4">Confidence</th>
@@ -91,13 +93,13 @@ export default function PredictionHistoryTracker() {
           <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 bg-white dark:bg-slate-950/40">
             {loading ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-slate-500">
+                <td colSpan={8} className="py-8 text-center text-slate-500">
                   Loading prediction telemetry...
                 </td>
               </tr>
             ) : historyItems.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-slate-500">
+                <td colSpan={8} className="py-8 text-center text-slate-500">
                   No prediction history recorded yet. Run a prediction to start tracking forecasts.
                 </td>
               </tr>
@@ -110,6 +112,9 @@ export default function PredictionHistoryTracker() {
                 return (
                   <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition">
                     <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{item.platform}</td>
+                    <td className="py-3 px-4">
+                      <DataSourceBadge source={item.dataSource || 'preview_tracking'} version={item.datasetVersion} />
+                    </td>
                     <td className="py-3 px-4 font-mono text-blue-600 dark:text-blue-400">${item.budget.toLocaleString()}</td>
                     <td className="py-3 px-4 font-mono text-purple-600 dark:text-purple-400 font-bold">
                       {item.predictedRoi.toFixed(2)}x

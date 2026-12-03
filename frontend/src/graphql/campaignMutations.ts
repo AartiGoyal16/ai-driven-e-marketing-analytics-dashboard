@@ -1,27 +1,33 @@
 import { gql } from '@apollo/client';
 
 export const GET_ALL_CAMPAIGNS = gql`
-  query GetAllCampaigns {
-    getAllCampaigns {
+  query GetAllCampaigns($dataSource: String) {
+    getAllCampaigns(dataSource: $dataSource) {
       id
       name
       platform
       budget
       status
+      dataSource
+      datasetVersion
+      externalCampaignId
+      importedAt
       created_at
     }
   }
 `;
 
 export const GET_CAMPAIGNS_PAGED = gql`
-  query GetCampaignsPaged($page: Int, $limit: Int, $search: String, $platform: String, $status: String) {
-    getCampaignsPaged(page: $page, limit: $limit, search: $search, platform: $platform, status: $status) {
+  query GetCampaignsPaged($page: Int, $limit: Int, $search: String, $platform: String, $status: String, $dataSource: String) {
+    getCampaignsPaged(page: $page, limit: $limit, search: $search, platform: $platform, status: $status, dataSource: $dataSource) {
       items {
         id
         name
         platform
         budget
         status
+        dataSource
+        datasetVersion
         created_at
       }
       totalCount
@@ -32,8 +38,8 @@ export const GET_CAMPAIGNS_PAGED = gql`
 `;
 
 export const GET_DAILY_METRICS = gql`
-  query GetDailyMetrics($campaignId: ID, $startDate: String, $endDate: String, $range: String) {
-    getDailyMetrics(campaignId: $campaignId, startDate: $startDate, endDate: $endDate, range: $range) {
+  query GetDailyMetrics($campaignId: ID, $startDate: String, $endDate: String, $range: String, $dataSource: String) {
+    getDailyMetrics(campaignId: $campaignId, startDate: $startDate, endDate: $endDate, range: $range, dataSource: $dataSource) {
       id
       campaign_id
       date
@@ -41,13 +47,17 @@ export const GET_DAILY_METRICS = gql`
       clicks
       spend
       conversions
+      revenue
+      reportedRoi
+      dataSource
+      datasetVersion
     }
   }
 `;
 
 export const GET_PLATFORM_COMPARISON = gql`
-  query GetPlatformComparison($range: String) {
-    getPlatformComparison(range: $range) {
+  query GetPlatformComparison($range: String, $dataSource: String) {
+    getPlatformComparison(range: $range, dataSource: $dataSource) {
       platform
       totalBudget
       totalSpend
@@ -57,6 +67,7 @@ export const GET_PLATFORM_COMPARISON = gql`
       avgCtr
       avgCpc
       avgRoi
+      roiSource
     }
   }
 `;
@@ -73,8 +84,8 @@ export const GET_PREDICTION_STATS = gql`
 `;
 
 export const GET_PREDICTION_HISTORY = gql`
-  query GetPredictionHistory($page: Int, $limit: Int) {
-    getPredictionHistory(page: $page, limit: $limit) {
+  query GetPredictionHistory($page: Int, $limit: Int, $dataSource: String) {
+    getPredictionHistory(page: $page, limit: $limit, dataSource: $dataSource) {
       items {
         id
         userId
@@ -89,6 +100,9 @@ export const GET_PREDICTION_HISTORY = gql`
         predictedConversions
         confidenceScore
         actualRoi
+        dataSource
+        datasetVersion
+        modelVersion
         createdAt
       }
       totalCount
@@ -122,6 +136,8 @@ export const GET_CAMPAIGN_PREDICTION = gql`
       status
       message
       modelUsed
+      modelVersion
+      datasetVersion
       predicted_roi
       predictedRoi
       predictedClicks

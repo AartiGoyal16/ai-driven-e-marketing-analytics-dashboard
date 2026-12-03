@@ -7,6 +7,7 @@ import AnalyticsCharts from '@/components/AnalyticsCharts';
 import Sidebar from '@/components/Sidebar';
 import ProfileModal from '@/components/ProfileModal';
 import SettingsView from '@/components/SettingsView';
+import DataSourceBadge from '@/components/DataSourceBadge';
 import { ThemeProvider, useTheme } from '@/components/ThemeProvider';
 import { loadUserProfile, UserProfileDetails } from '@/lib/userProfile';
 
@@ -333,5 +334,16 @@ describe('Sidebar, Profile, Settings & Theme', () => {
     expect(profile.jobTitle).toBe('Performance Marketer');
     expect(profile.company).toBe('Pixel Growth');
     expect(profile.bio).toBe('');
+  });
+
+  it('renders distinct provenance labels via DataSourceBadge', () => {
+    const { rerender } = render(<DataSourceBadge source="historical_demo" />);
+    expect(screen.getByText('Historical Demo')).toBeDefined();
+
+    rerender(<DataSourceBadge source="kaggle_import" version="v1-kaggle" />);
+    expect(screen.getByText('Kaggle Import')).toBeDefined();
+
+    rerender(<DataSourceBadge source="preview_tracking" />);
+    expect(screen.getByText('Live Preview')).toBeDefined();
   });
 });

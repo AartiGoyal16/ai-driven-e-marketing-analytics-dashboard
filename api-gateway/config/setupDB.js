@@ -1,5 +1,6 @@
 const { Pool } = require('pg');
 require('dotenv').config();
+const { ensureCompatibleSchema } = require('./db');
 
 const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
@@ -23,7 +24,7 @@ const setupDatabase = async () => {
             console.log('Table successfully renamed to daily_metrics!');
         }
 
-        // Step 2: Create or verify tables
+        // Step 2: Create or verify base tables (preserving existing data)
         const createSchemaSql = `
             CREATE TABLE IF NOT EXISTS users (
                 id SERIAL PRIMARY KEY,
@@ -38,19 +39,16 @@ const setupDatabase = async () => {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
-            ALTER TABLE users
-                ADD COLUMN IF NOT EXISTS name VARCHAR(255),
-                ADD COLUMN IF NOT EXISTS job_title VARCHAR(255),
-                ADD COLUMN IF NOT EXISTS company VARCHAR(255),
-                ADD COLUMN IF NOT EXISTS bio TEXT,
-                ADD COLUMN IF NOT EXISTS avatar_accent VARCHAR(50) DEFAULT 'blue';
-
             CREATE TABLE IF NOT EXISTS campaigns (
                 id SERIAL PRIMARY KEY,
                 name VARCHAR(255) NOT NULL,
                 platform VARCHAR(50) NOT NULL,
                 budget DECIMAL(12,2) NOT NULL,
                 status VARCHAR(50) DEFAULT 'active',
+                data_source VARCHAR(50) NOT NULL DEFAULT 'historical_demo',
+                dataset_version VARCHAR(100) DEFAULT 'v1-demo',
+                external_campaign_id VARCHAR(255),
+                imported_at TIMESTAMP,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -62,6 +60,11 @@ const setupDatabase = async () => {
                 clicks INTEGER DEFAULT 0,
                 spend DECIMAL(12,2) DEFAULT 0.00,
                 conversions INTEGER DEFAULT 0,
+                revenue DECIMAL(12,2),
+                reported_roi DECIMAL(8,4),
+                data_source VARCHAR(50) NOT NULL DEFAULT 'historical_demo',
+                dataset_version VARCHAR(100) DEFAULT 'v1-demo',
+                imported_at TIMESTAMP,
                 UNIQUE(campaign_id, date)
             );
 
@@ -79,10 +82,16 @@ const setupDatabase = async () => {
                 predicted_conversions INTEGER NOT NULL,
                 confidence_score DECIMAL(5,2) NOT NULL,
                 actual_roi DECIMAL(6,2),
+                data_source VARCHAR(50) NOT NULL DEFAULT 'preview_tracking',
+                dataset_version VARCHAR(100) DEFAULT 'v2.0-synthetic',
+                model_version VARCHAR(100) DEFAULT 'v2.0-synthetic',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         `;
         await pool.query(createSchemaSql);
+
+        // Apply additive provenance columns & dataset_imports audit table
+        await ensureCompatibleSchema(pool);
         console.log('Schema verified/created.');
 
         // Step 3: Add database indexes
@@ -98,28 +107,27 @@ const setupDatabase = async () => {
         await pool.query(createIndexesSql);
         console.log('Database indexes applied successfully.');
 
-        // Step 4: Seed initial campaigns if empty
+        // Step 4: Seed initial historical_demo campaigns ONLY if campaigns table is empty
         const campaignCountRes = await pool.query('SELECT COUNT(*) FROM campaigns');
-        if (parseInt(campaignCountRes.rows[0].count) === 0) {
-            console.log('Seeding initial campaigns...');
+        if (parseInt(campaignCountRes.rows[0].count, 10) === 0) {
+            console.log('Seeding initial historical_demo campaigns...');
             await pool.query(`
-                INSERT INTO campaigns (name, platform, budget, status)
+                INSERT INTO campaigns (name, platform, budget, status, data_source, dataset_version)
                 VALUES 
-                    ('Q4 Search Growth', 'Google', 5000.00, 'active'),
-                    ('Retargeting Campaign', 'Meta', 2500.00, 'active'),
-                    ('B2B Lead Generation', 'LinkedIn', 8000.00, 'paused'),
-                    ('Gen-Z TikTok Launch', 'TikTok', 3500.00, 'active'),
-                    ('Brand Video Story', 'YouTube', 4000.00, 'active');
+                    ('Q4 Search Growth', 'Google', 5000.00, 'active', 'historical_demo', 'v1-demo'),
+                    ('Retargeting Campaign', 'Meta', 2500.00, 'active', 'historical_demo', 'v1-demo'),
+                    ('B2B Lead Generation', 'LinkedIn', 8000.00, 'paused', 'historical_demo', 'v1-demo'),
+                    ('Gen-Z TikTok Launch', 'TikTok', 3500.00, 'active', 'historical_demo', 'v1-demo'),
+                    ('Brand Video Story', 'YouTube', 4000.00, 'active', 'historical_demo', 'v1-demo');
             `);
         }
 
-        // Step 5: Seed 14-day daily metrics for realistic charts
+        // Step 5: Seed 14-day daily metrics ONLY if empty
         const metricsCountRes = await pool.query('SELECT COUNT(*) FROM daily_metrics');
-        if (parseInt(metricsCountRes.rows[0].count) < 10) {
+        if (parseInt(metricsCountRes.rows[0].count, 10) < 10) {
             console.log('Seeding 14-day dynamic performance metrics across platforms...');
-            
-            // Get all campaigns
-            const camps = await pool.query('SELECT id, platform FROM campaigns');
+
+            const camps = await pool.query("SELECT id, platform FROM campaigns WHERE data_source = 'historical_demo'");
             const dates = [];
             const now = new Date();
             for (let i = 14; i >= 0; i--) {
@@ -141,8 +149,8 @@ const setupDatabase = async () => {
                     const conversions = Math.round(clicks * cr * (0.9 + Math.random() * 0.2));
 
                     await pool.query(`
-                        INSERT INTO daily_metrics (campaign_id, date, impressions, clicks, spend, conversions)
-                        VALUES ($1, $2, $3, $4, $5, $6)
+                        INSERT INTO daily_metrics (campaign_id, date, impressions, clicks, spend, conversions, data_source, dataset_version)
+                        VALUES ($1, $2, $3, $4, $5, $6, 'historical_demo', 'v1-demo')
                         ON CONFLICT (campaign_id, date) DO UPDATE 
                         SET impressions = EXCLUDED.impressions,
                             clicks = EXCLUDED.clicks,
@@ -156,17 +164,17 @@ const setupDatabase = async () => {
 
         // Step 6: Seed initial prediction history if empty
         const predCountRes = await pool.query('SELECT COUNT(*) FROM prediction_history');
-        if (parseInt(predCountRes.rows[0].count) === 0) {
+        if (parseInt(predCountRes.rows[0].count, 10) === 0) {
             console.log('Seeding initial prediction history with predicted vs actual ROI...');
             await pool.query(`
                 INSERT INTO prediction_history 
-                    (platform, budget, status, target_audience, campaign_objective, predicted_roi, predicted_clicks, predicted_conversions, confidence_score, actual_roi)
+                    (platform, budget, status, target_audience, campaign_objective, predicted_roi, predicted_clicks, predicted_conversions, confidence_score, actual_roi, data_source, dataset_version, model_version)
                 VALUES 
-                    ('Google', 5000.00, 'completed', 'ecommerce_shoppers', 'conversions', 1.65, 1890, 176, 0.93, 1.72),
-                    ('Meta', 2500.00, 'completed', 'general_consumers', 'conversions', 1.45, 1420, 92, 0.89, 1.38),
-                    ('LinkedIn', 8000.00, 'completed', 'b2b_professionals', 'lead_generation', 1.35, 1580, 142, 0.91, 1.40),
-                    ('TikTok', 3500.00, 'active', 'gen_z_tech', 'engagement', 1.40, 2900, 130, 0.88, NULL),
-                    ('YouTube', 4000.00, 'active', 'young_adults', 'brand_awareness', 1.55, 1600, 110, 0.90, NULL);
+                    ('Google', 5000.00, 'completed', 'ecommerce_shoppers', 'conversions', 1.65, 1890, 176, 0.93, 1.72, 'historical_demo', 'v1-demo', 'v2.0-synthetic'),
+                    ('Meta', 2500.00, 'completed', 'general_consumers', 'conversions', 1.45, 1420, 92, 0.89, 1.38, 'historical_demo', 'v1-demo', 'v2.0-synthetic'),
+                    ('LinkedIn', 8000.00, 'completed', 'b2b_professionals', 'lead_generation', 1.35, 1580, 142, 0.91, 1.40, 'historical_demo', 'v1-demo', 'v2.0-synthetic'),
+                    ('TikTok', 3500.00, 'active', 'gen_z_tech', 'engagement', 1.40, 2900, 130, 0.88, NULL, 'historical_demo', 'v1-demo', 'v2.0-synthetic'),
+                    ('YouTube', 4000.00, 'active', 'young_adults', 'brand_awareness', 1.55, 1600, 110, 0.90, NULL, 'historical_demo', 'v1-demo', 'v2.0-synthetic');
             `);
             console.log('Prediction history seeded successfully!');
         }

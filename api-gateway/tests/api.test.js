@@ -302,4 +302,58 @@ describe('API Gateway GraphQL & Security Suite', () => {
             expect(response.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
         });
     });
+
+    describe('Kaggle Dataset Config & Cache Versioning', () => {
+        test('Exposes dataset placeholder config status for authenticated users', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        query {
+                            getDatasetConfigStatus {
+                                kaggleDatasetUrlConfigured
+                                dataSource
+                                datasetVersion
+                                modelVersion
+                                expectedDirectory
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'user', email: 'user@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            expect(response.body.singleResult.errors).toBeUndefined();
+            const cfg = response.body.singleResult.data.getDatasetConfigStatus;
+            expect(cfg.expectedDirectory).toBe('data/external/kaggle/');
+            expect(cfg.modelVersion).toBeTruthy();
+        });
+
+        test('Returns modelVersion and datasetVersion on prediction responses', async () => {
+            const response = await testServer.executeOperation(
+                {
+                    query: `
+                        query {
+                            getCampaignPrediction(platform: "Meta", budget: 2500.0) {
+                                modelVersion
+                                datasetVersion
+                                predictedRoi
+                            }
+                        }
+                    `,
+                },
+                {
+                    contextValue: { user: { userId: 1, role: 'user', email: 'user@test.com' } },
+                }
+            );
+
+            expect(response.body.kind).toBe('single');
+            const pred = response.body.singleResult.data.getCampaignPrediction;
+            expect(pred.modelVersion).toBeTruthy();
+            expect(pred.datasetVersion).toBeTruthy();
+            expect(pred.predictedRoi).toBeGreaterThan(0);
+        });
+    });
 });

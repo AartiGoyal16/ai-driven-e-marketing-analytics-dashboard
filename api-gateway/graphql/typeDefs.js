@@ -12,6 +12,8 @@ const typeDefs = `
         status: String
         message: String
         modelUsed: String
+        modelVersion: String
+        datasetVersion: String
         predicted_roi: Float
         predictedRoi: Float
         predictedClicks: Int
@@ -26,6 +28,10 @@ const typeDefs = `
         platform: String!
         budget: Float!
         status: String!
+        dataSource: String
+        datasetVersion: String
+        externalCampaignId: String
+        importedAt: DateTime
         created_at: DateTime!
     }
 
@@ -56,6 +62,11 @@ const typeDefs = `
         clicks: Int!
         spend: Float!
         conversions: Int!
+        revenue: Float
+        reportedRoi: Float
+        dataSource: String
+        datasetVersion: String
+        importedAt: DateTime
     }
 
     type PlatformComparison {
@@ -68,6 +79,7 @@ const typeDefs = `
         avgCtr: Float!
         avgCpc: Float!
         avgRoi: Float!
+        roiSource: String
     }
 
     type PredictionHistory {
@@ -84,6 +96,9 @@ const typeDefs = `
         predictedConversions: Int!
         confidenceScore: Float!
         actualRoi: Float
+        dataSource: String
+        datasetVersion: String
+        modelVersion: String
         createdAt: DateTime!
     }
 
@@ -178,12 +193,36 @@ const typeDefs = `
         deliveryMode: String
     }
 
+    type DatasetImportRecord {
+        id: ID!
+        dataSource: String!
+        datasetVersion: String!
+        sourceFile: String
+        kaggleUrl: String
+        totalRows: Int!
+        validRows: Int!
+        duplicateRows: Int!
+        invalidRows: Int!
+        missingFields: [String!]!
+        warnings: [String!]!
+        importedAt: DateTime!
+    }
+
+    type DatasetConfigStatus {
+        kaggleDatasetUrlConfigured: Boolean!
+        kaggleDatasetFile: String
+        dataSource: String!
+        datasetVersion: String!
+        modelVersion: String!
+        expectedDirectory: String!
+    }
+
     type Query {
-        getAllCampaigns: [Campaign!]!
-        getCampaignsPaged(page: Int, limit: Int, search: String, platform: String, status: String): CampaignConnection!
+        getAllCampaigns(dataSource: String): [Campaign!]!
+        getCampaignsPaged(page: Int, limit: Int, search: String, platform: String, status: String, dataSource: String): CampaignConnection!
         getCampaignById(id: ID!): Campaign
-        getDailyMetrics(campaignId: ID, startDate: String, endDate: String, range: String): [DailyMetric!]!
-        getPlatformComparison(range: String): [PlatformComparison!]!
+        getDailyMetrics(campaignId: ID, startDate: String, endDate: String, range: String, dataSource: String): [DailyMetric!]!
+        getPlatformComparison(range: String, dataSource: String): [PlatformComparison!]!
         me: User
         getCampaignPrediction(
             platform: String!
@@ -195,13 +234,15 @@ const typeDefs = `
             geography: String
             seasonality: String
         ): Prediction!
-        getPredictionHistory(page: Int, limit: Int): PredictionHistoryConnection!
+        getPredictionHistory(page: Int, limit: Int, dataSource: String): PredictionHistoryConnection!
         getPredictionStats: PredictionStats!
         getModelEvaluation: ModelEvaluation!
         getWhatIfAnalysis(platform: String!, baseBudget: Float, status: String, campaignObjective: String): WhatIfResult!
         getRecommendation(budget: Float!, campaignObjective: String, targetAudience: String): RecommendationResult!
         getAllUsers: [User!]!
         getSystemStats: SystemStats!
+        getDatasetImports: [DatasetImportRecord!]!
+        getDatasetConfigStatus: DatasetConfigStatus!
     }
 
     type Mutation {

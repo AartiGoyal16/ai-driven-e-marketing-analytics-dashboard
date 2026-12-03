@@ -11,7 +11,8 @@ const {
     updateCampaign,
     deleteCampaign,
     getDailyMetrics,
-    getPlatformComparison
+    getPlatformComparison,
+    getDatasetImports
 } = require('../models/campaignModel');
 const {
     createUser,
@@ -102,14 +103,14 @@ const resolvers = {
     DateTime: DateTimeResolver,
 
     Query: {
-        getAllCampaigns: async (_, __, context) => {
+        getAllCampaigns: async (_, { dataSource = 'All' } = {}, context) => {
             requireAuth(context);
-            return await getAllCampaigns();
+            return await getAllCampaigns(dataSource);
         },
 
-        getCampaignsPaged: async (_, { page = 1, limit = 10, search = '', platform = 'All', status = 'All' }, context) => {
+        getCampaignsPaged: async (_, { page = 1, limit = 10, search = '', platform = 'All', status = 'All', dataSource = 'All' }, context) => {
             requireAuth(context);
-            return await getCampaignsPaged({ page, limit, search, platform, status });
+            return await getCampaignsPaged({ page, limit, search, platform, status, dataSource });
         },
 
         getCampaignById: async (_, { id }, context) => {
@@ -117,14 +118,14 @@ const resolvers = {
             return await getCampaignById(id);
         },
 
-        getDailyMetrics: async (_, { campaignId, startDate, endDate, range }, context) => {
+        getDailyMetrics: async (_, { campaignId, startDate, endDate, range, dataSource = 'All' }, context) => {
             requireAuth(context);
-            return await getDailyMetrics(campaignId, startDate, endDate, range);
+            return await getDailyMetrics(campaignId, startDate, endDate, range, dataSource);
         },
 
-        getPlatformComparison: async (_, { range }, context) => {
+        getPlatformComparison: async (_, { range, dataSource = 'All' }, context) => {
             requireAuth(context);
-            return await getPlatformComparison(range);
+            return await getPlatformComparison(range, dataSource);
         },
 
         me: async (_, __, context) => {
@@ -149,7 +150,9 @@ const resolvers = {
 
             const platformNorm = (platform || '').trim().toLowerCase();
             const statusNorm = (status || '').trim().toLowerCase();
-            const cacheKey = `prediction:${platformNorm}:${budget}:${statusNorm}:${campaign_duration}:${target_audience}:${campaign_objective}`;
+            const modelVersion = process.env.MODEL_VERSION || 'v2.0-synthetic';
+            const datasetVersion = process.env.DATASET_VERSION || 'v1-demo';
+            const cacheKey = `prediction:${modelVersion}:${datasetVersion}:${platformNorm}:${budget}:${statusNorm}:${campaign_duration}:${target_audience}:${campaign_objective}`;
 
             try {
                 const cachedData = await safeGet(cacheKey);
@@ -188,6 +191,8 @@ const resolvers = {
                         status: rawData.status || 'success',
                         message: rawData.message || 'Forecast calculated successfully',
                         modelUsed: rawData.model_used || 'Gradient Boosting',
+                        modelVersion,
+                        datasetVersion,
                         predicted_roi: rawData.predicted_roi ?? rawData.predictedRoi ?? 1.50,
                         predictedRoi: rawData.predicted_roi ?? rawData.predictedRoi ?? 1.50,
                         predictedClicks: rawData.predictedClicks ?? rawData.predicted_clicks ?? Math.round(budget / 1.5),
@@ -210,6 +215,8 @@ const resolvers = {
                         status: 'fallback',
                         message: 'ML Service offline. Generated via platform baseline heuristic model.',
                         modelUsed: 'Baseline Platform Benchmark Heuristic',
+                        modelVersion,
+                        datasetVersion,
                         predicted_roi: baseRoi,
                         predictedRoi: baseRoi,
                         predictedClicks: estClicks,
@@ -234,11 +241,11 @@ const resolvers = {
             }
         },
 
-        getPredictionHistory: async (_, { page = 1, limit = 20 }, context) => {
+        getPredictionHistory: async (_, { page = 1, limit = 20, dataSource = 'All' }, context) => {
             requireAuth(context);
             // Non-admins see their own history; admins see all
             const userId = context.user.role === 'admin' ? null : context.user.userId;
-            return await getPredictionHistory({ userId, page, limit });
+            return await getPredictionHistory({ userId, dataSource, page, limit });
         },
 
         getPredictionStats: async (_, __, context) => {
@@ -248,7 +255,9 @@ const resolvers = {
 
         getModelEvaluation: async (_, __, context) => {
             requireAuth(context);
-            const cacheKey = 'ml:model_evaluation';
+            const modelVersion = process.env.MODEL_VERSION || 'v2.0-synthetic';
+            const datasetVersion = process.env.DATASET_VERSION || 'v1-demo';
+            const cacheKey = `ml:model_evaluation:${modelVersion}:${datasetVersion}`;
             const cached = await safeGet(cacheKey);
             if (cached) return JSON.parse(cached);
 
@@ -415,6 +424,23 @@ const resolvers = {
                 cache,
                 mlEngineStatus: mlHealth,
                 bestModel
+            };
+        },
+
+        getDatasetImports: async (_, __, context) => {
+            requireAuth(context);
+            return await getDatasetImports();
+        },
+
+        getDatasetConfigStatus: async (_, __, context) => {
+            requireAuth(context);
+            return {
+                kaggleDatasetUrlConfigured: Boolean(process.env.KAGGLE_DATASET_URL && process.env.KAGGLE_DATASET_URL.trim()),
+                kaggleDatasetFile: process.env.KAGGLE_DATASET_FILE || null,
+                dataSource: process.env.DATA_SOURCE || 'historical_demo',
+                datasetVersion: process.env.DATASET_VERSION || 'v1-demo',
+                modelVersion: process.env.MODEL_VERSION || 'v2.0-synthetic',
+                expectedDirectory: 'data/external/kaggle/'
             };
         }
     },

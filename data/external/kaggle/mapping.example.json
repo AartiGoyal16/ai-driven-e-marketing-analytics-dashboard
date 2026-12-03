@@ -1,0 +1,26 @@
+{
+  "_comment": "Configurable column mapping template. Replace right-hand values with the exact column headers from your chosen Kaggle CSV, or set null for columns not present in that dataset.",
+  "datasetUrlPlaceholder": "",
+  "datasetFilePlaceholder": "",
+  "dataSource": "kaggle_import",
+  "datasetVersion": "v1-kaggle-pending",
+  "columns": {
+    "external_campaign_id": "campaign_id",
+    "campaign_name": "campaign_name",
+    "platform": "platform",
+    "budget": "budget",
+    "status": "status",
+    "date": "date",
+    "impressions": "impressions",
+    "clicks": "clicks",
+    "spend": "spend",
+    "conversions": "conversions",
+    "revenue": "revenue",
+    "reported_roi": "roi"
+  },
+  "defaults": {
+    "status": "active",
+    "deriveSpendFromBudgetIfMissing": false,
+    "deriveRoiFromRevenueAndSpend": true
+  }
+}

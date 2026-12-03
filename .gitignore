@@ -15,3 +15,7 @@ api-gateway/node_modules/
 ml-engine/__pycache__/
 ml_engine/venv/
 
+# Raw external Kaggle CSV downloads (keep README & mapping templates tracked)
+data/external/kaggle/*.csv
+data/external/kaggle/mapping.json
+

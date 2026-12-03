@@ -5,6 +5,7 @@ import { useQuery } from '@apollo/client/react';
 import { X } from 'lucide-react';
 import { GET_DAILY_METRICS } from '@/graphql/campaignMutations';
 import { Campaign, DailyMetric, DailyMetricsData } from '@/types/graphql';
+import DataSourceBadge from '@/components/DataSourceBadge';
 
 interface CampaignDrillDownProps {
   campaign: Campaign;
@@ -24,9 +25,30 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
   const totalClicks = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.clicks || 0), 0);
   const totalImpressions = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.impressions || 0), 0);
   const totalConversions = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.conversions || 0), 0);
+  const totalRevenue = metrics.reduce(
+    (acc: number, m: DailyMetric) => acc + (m.revenue !== null && m.revenue !== undefined ? Number(m.revenue) : 0),
+    0
+  );
+  const hasReportedRevenue = metrics.some((m: DailyMetric) => m.revenue !== null && m.revenue !== undefined);
+  const reportedRois = metrics
+    .map((m: DailyMetric) => m.reportedRoi)
+    .filter((v): v is number => v !== null && v !== undefined);
   const ctr = totalImpressions > 0 ? ((totalClicks / totalImpressions) * 100).toFixed(2) : '0.00';
   const cpc = totalClicks > 0 ? (totalSpend / totalClicks).toFixed(2) : '0.00';
-  const estimatedRoi = totalSpend > 0 ? ((totalConversions * 45.0) / totalSpend).toFixed(2) : '1.50';
+
+  let roiDisplay = '—';
+  let roiLabel = 'Calculated ROI';
+  if (hasReportedRevenue && totalSpend > 0) {
+    roiDisplay = `${(totalRevenue / totalSpend).toFixed(2)}x`;
+    roiLabel = 'Realized ROI';
+  } else if (reportedRois.length > 0) {
+    const avgRep = reportedRois.reduce((a, b) => a + b, 0) / reportedRois.length;
+    roiDisplay = `${avgRep.toFixed(2)}x`;
+    roiLabel = 'Reported ROI';
+  } else if (totalSpend > 0 && totalConversions > 0) {
+    roiDisplay = `${((totalConversions * 45.0) / totalSpend).toFixed(2)}x`;
+    roiLabel = 'Est. ROI (Benchmark)';
+  }
 
   return (
     <div
@@ -45,6 +67,7 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
                 {campaign.platform}
               </span>
+              <DataSourceBadge source={campaign.dataSource} version={campaign.datasetVersion} />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Campaign ID #{campaign.id} • Allocated Budget: ${Number(campaign.budget).toLocaleString()}
@@ -77,8 +100,8 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
             </p>
           </div>
           <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">Calculated ROI</p>
-            <p className="text-xl font-bold text-purple-600 dark:text-purple-400 mt-1">{estimatedRoi}x</p>
+            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">{roiLabel}</p>
+            <p className="text-xl font-bold text-purple-600 dark:text-purple-400 mt-1">{roiDisplay}</p>
           </div>
         </div>
 

@@ -1,5 +1,25 @@
 const { pool } = require('../config/db');
 
+const mapPredictionRow = (r) => ({
+    id: r.id,
+    userId: r.user_id,
+    campaignId: r.campaign_id,
+    platform: r.platform,
+    budget: parseFloat(r.budget),
+    status: r.status,
+    targetAudience: r.target_audience,
+    campaignObjective: r.campaign_objective,
+    predictedRoi: parseFloat(r.predicted_roi),
+    predictedClicks: parseInt(r.predicted_clicks, 10),
+    predictedConversions: parseInt(r.predicted_conversions, 10),
+    confidenceScore: parseFloat(r.confidence_score),
+    actualRoi: r.actual_roi !== null ? parseFloat(r.actual_roi) : null,
+    dataSource: r.data_source || 'preview_tracking',
+    datasetVersion: r.dataset_version || null,
+    modelVersion: r.model_version || null,
+    createdAt: r.created_at
+});
+
 const savePrediction = async ({
     userId = null,
     campaignId = null,
@@ -12,48 +32,37 @@ const savePrediction = async ({
     predictedClicks,
     predictedConversions,
     confidenceScore,
-    actualRoi = null
+    actualRoi = null,
+    dataSource = 'preview_tracking',
+    datasetVersion = process.env.DATASET_VERSION || 'v2.0-synthetic',
+    modelVersion = process.env.MODEL_VERSION || 'v2.0-synthetic'
 }) => {
     try {
         const query = `
             INSERT INTO prediction_history (
                 user_id, campaign_id, platform, budget, status,
                 target_audience, campaign_objective, predicted_roi,
-                predicted_clicks, predicted_conversions, confidence_score, actual_roi
+                predicted_clicks, predicted_conversions, confidence_score, actual_roi,
+                data_source, dataset_version, model_version
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             RETURNING *;
         `;
         const values = [
             userId, campaignId, platform, budget, status,
             targetAudience, campaignObjective, predictedRoi,
-            predictedClicks, predictedConversions, confidenceScore, actualRoi
+            predictedClicks, predictedConversions, confidenceScore, actualRoi,
+            dataSource, datasetVersion, modelVersion
         ];
         const result = await pool.query(query, values);
-        const r = result.rows[0];
-        return {
-            id: r.id,
-            userId: r.user_id,
-            campaignId: r.campaign_id,
-            platform: r.platform,
-            budget: parseFloat(r.budget),
-            status: r.status,
-            targetAudience: r.target_audience,
-            campaignObjective: r.campaign_objective,
-            predictedRoi: parseFloat(r.predicted_roi),
-            predictedClicks: parseInt(r.predicted_clicks, 10),
-            predictedConversions: parseInt(r.predicted_conversions, 10),
-            confidenceScore: parseFloat(r.confidence_score),
-            actualRoi: r.actual_roi !== null ? parseFloat(r.actual_roi) : null,
-            createdAt: r.created_at
-        };
+        return mapPredictionRow(result.rows[0]);
     } catch (error) {
         console.error('Error saving prediction history:', error);
         throw new Error('Failed to record prediction in database.');
     }
 };
 
-const getPredictionHistory = async ({ userId = null, page = 1, limit = 20 } = {}) => {
+const getPredictionHistory = async ({ userId = null, dataSource = 'All', page = 1, limit = 20 } = {}) => {
     try {
         const offset = (page - 1) * limit;
         const whereClauses = [];
@@ -62,6 +71,11 @@ const getPredictionHistory = async ({ userId = null, page = 1, limit = 20 } = {}
         if (userId) {
             values.push(userId);
             whereClauses.push(`user_id = $${values.length}`);
+        }
+
+        if (dataSource && dataSource !== 'All') {
+            values.push(dataSource.trim().toLowerCase());
+            whereClauses.push(`LOWER(data_source) = $${values.length}`);
         }
 
         const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
@@ -84,22 +98,7 @@ const getPredictionHistory = async ({ userId = null, page = 1, limit = 20 } = {}
         const itemsRes = await pool.query(itemsQuery, values);
 
         return {
-            items: itemsRes.rows.map(r => ({
-                id: r.id,
-                userId: r.user_id,
-                campaignId: r.campaign_id,
-                platform: r.platform,
-                budget: parseFloat(r.budget),
-                status: r.status,
-                targetAudience: r.target_audience,
-                campaignObjective: r.campaign_objective,
-                predictedRoi: parseFloat(r.predicted_roi),
-                predictedClicks: parseInt(r.predicted_clicks, 10),
-                predictedConversions: parseInt(r.predicted_conversions, 10),
-                confidenceScore: parseFloat(r.confidence_score),
-                actualRoi: r.actual_roi !== null ? parseFloat(r.actual_roi) : null,
-                createdAt: r.created_at
-            })),
+            items: itemsRes.rows.map(mapPredictionRow),
             totalCount,
             currentPage: page,
             totalPages: Math.max(1, Math.ceil(totalCount / limit))
@@ -122,23 +121,7 @@ const updateActualRoi = async (id, actualRoi) => {
         if (result.rows.length === 0) {
             throw new Error('Prediction record not found.');
         }
-        const r = result.rows[0];
-        return {
-            id: r.id,
-            userId: r.user_id,
-            campaignId: r.campaign_id,
-            platform: r.platform,
-            budget: parseFloat(r.budget),
-            status: r.status,
-            targetAudience: r.target_audience,
-            campaignObjective: r.campaign_objective,
-            predictedRoi: parseFloat(r.predicted_roi),
-            predictedClicks: parseInt(r.predicted_clicks, 10),
-            predictedConversions: parseInt(r.predicted_conversions, 10),
-            confidenceScore: parseFloat(r.confidence_score),
-            actualRoi: r.actual_roi !== null ? parseFloat(r.actual_roi) : null,
-            createdAt: r.created_at
-        };
+        return mapPredictionRow(result.rows[0]);
     } catch (error) {
         console.error('Error updating actual ROI:', error);
         throw new Error('Failed to update actual ROI in prediction history.');
@@ -150,8 +133,8 @@ const getPredictionStats = async () => {
         const query = `
             SELECT 
                 COUNT(*) as total_predictions,
-                COALESCE(ROUND(AVG(predicted_roi), 2), 1.50) as avg_predicted_roi,
-                COALESCE(ROUND(AVG(actual_roi) FILTER (WHERE actual_roi IS NOT NULL), 2), 1.55) as avg_actual_roi,
+                COALESCE(ROUND(AVG(predicted_roi), 2), 0.00) as avg_predicted_roi,
+                COALESCE(ROUND(AVG(actual_roi) FILTER (WHERE actual_roi IS NOT NULL), 2), 0.00) as avg_actual_roi,
                 COUNT(*) FILTER (WHERE actual_roi IS NOT NULL) as completed_comparisons
             FROM prediction_history;
         `;
@@ -167,8 +150,8 @@ const getPredictionStats = async () => {
         console.error('Error computing prediction stats:', error);
         return {
             totalPredictions: 0,
-            avgPredictedRoi: 1.52,
-            avgActualRoi: 1.50,
+            avgPredictedRoi: 0.00,
+            avgActualRoi: 0.00,
             completedComparisons: 0
         };
     }

@@ -38,10 +38,16 @@ class WhatIfRequest(BaseModel):
     campaign_duration: Optional[int] = 30
     campaign_objective: Optional[str] = "conversions"
 
+from dataset_validator import validate_csv_file, validate_ml_dataset
+
 class RecommendRequest(BaseModel):
     budget: float = Field(..., gt=0)
     campaign_objective: Optional[str] = "conversions"
     target_audience: Optional[str] = "general_consumers"
+
+class DatasetValidationRequest(BaseModel):
+    csv_path: str
+    mapping_path: Optional[str] = None
 
 # ---------------------------------------------------------
 # Global In-Memory Model Registry & Benchmark Stores
@@ -517,3 +523,17 @@ def recommend_campaign_strategy(req: RecommendRequest):
         "comparative_advantage": f"{best_platform['platform']} is projected to outperform {runner_up['platform']} by +{round((best_platform['predicted_roi'] - runner_up['predicted_roi']) * 100, 1)}% ROI.",
         "platform_rankings": platform_scores
     }
+
+@app.post("/dataset/validate-schema")
+def validate_external_dataset_schema(req: DatasetValidationRequest):
+    """
+    Read-only validation endpoint for inspecting a candidate external CSV dataset
+    before approving schema compatibility for model retraining.
+    """
+    try:
+        report = validate_csv_file(req.csv_path, req.mapping_path)
+        return {"status": "success", "report": report}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to validate dataset: {exc}")

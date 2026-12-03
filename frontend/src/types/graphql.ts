@@ -20,6 +20,10 @@ export interface Campaign {
   platform: string;
   budget: number;
   status: string;
+  dataSource?: string | null;
+  datasetVersion?: string | null;
+  externalCampaignId?: string | null;
+  importedAt?: string | null;
   created_at?: string;
 }
 
@@ -35,6 +39,10 @@ export interface DailyMetric {
   clicks: number;
   spend: number;
   conversions: number;
+  revenue?: number | null;
+  reportedRoi?: number | null;
+  dataSource?: string | null;
+  datasetVersion?: string | null;
 }
 
 export interface DailyMetricsData {
@@ -51,6 +59,7 @@ export interface PlatformComparison {
   avgCtr: number;
   avgCpc: number;
   avgRoi: number;
+  roiSource?: string | null;
 }
 
 export interface PlatformComparisonData {
@@ -66,6 +75,8 @@ export interface Prediction {
   status: string;
   message: string;
   modelUsed: string;
+  modelVersion?: string | null;
+  datasetVersion?: string | null;
   predicted_roi: number;
   predictedRoi: number;
   predictedClicks: number;
@@ -103,6 +114,9 @@ export interface PredictionHistoryItem {
   predictedConversions: number;
   confidenceScore: number;
   actualRoi?: number | null;
+  dataSource?: string | null;
+  datasetVersion?: string | null;
+  modelVersion?: string | null;
   createdAt: string;
 }
 

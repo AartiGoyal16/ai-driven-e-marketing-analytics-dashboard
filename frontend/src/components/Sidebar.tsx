@@ -274,7 +274,7 @@ export default function Sidebar({
     <>
       {/* Desktop Sticky Sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 sticky top-0 h-screen z-30 transition-all duration-200 relative ${
+        className={`hidden lg:block shrink-0 sticky top-0 h-screen z-30 transition-all duration-200 relative print:hidden ${
           collapsed ? 'w-20' : 'w-68'
         }`}
       >

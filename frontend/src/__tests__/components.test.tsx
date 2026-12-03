@@ -101,6 +101,55 @@ describe('ExportModal Component', () => {
     expect(screen.getByText(/Export as JSON/i)).toBeDefined();
     expect(screen.getByText(/Print \/ Save as PDF/i)).toBeDefined();
   });
+
+  it('prints formatted campaign and metrics tables instead of the modal dialog', () => {
+    const printSpy = vi.fn();
+    const createElementOrig = document.createElement.bind(document);
+    let capturedHtml = '';
+
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const el = createElementOrig(tagName);
+      if (tagName.toLowerCase() === 'iframe') {
+        const mockDoc = {
+          readyState: 'complete',
+          open: vi.fn(),
+          write: (html: string) => {
+            capturedHtml = html;
+          },
+          close: vi.fn(),
+        };
+        Object.defineProperty(el, 'contentWindow', {
+          value: {
+            document: mockDoc,
+            focus: vi.fn(),
+            print: printSpy,
+          },
+        });
+      }
+      return el;
+    });
+
+    render(
+      <ExportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        campaigns={[
+          { id: '1', name: 'Q4 Search Growth', platform: 'Google', budget: 5000, status: 'active' },
+        ]}
+        metrics={[
+          { id: '10', campaign_id: '1', date: '2026-12-01', impressions: 12000, clicks: 480, spend: 640, conversions: 32 },
+        ]}
+      />
+    );
+
+    fireEvent.click(screen.getByText(/Print \/ Save as PDF/i));
+    expect(capturedHtml).toContain('MarketPulse AI — Analytics Report');
+    expect(capturedHtml).toContain('Q4 Search Growth');
+    expect(capturedHtml).toContain('Daily Performance Telemetry (1)');
+    expect(capturedHtml).toContain('$5,000.00');
+
+    vi.restoreAllMocks();
+  });
 });
 
 describe('AnalyticsCharts Component', () => {

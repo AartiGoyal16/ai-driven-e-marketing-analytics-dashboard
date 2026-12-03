@@ -1,14 +1,15 @@
 import { ApolloClient, InMemoryCache, HttpLink, ApolloLink } from '@apollo/client';
-import { onError } from '@apollo/client/link/error';
+import { ErrorLink } from '@apollo/client/link/error';
+import { CombinedGraphQLErrors } from '@apollo/client/errors';
 
 const httpLink = new HttpLink({
   uri: process.env.NEXT_PUBLIC_GRAPHQL_URL || 'http://localhost:4000/graphql',
   credentials: 'include',
 });
 
-const errorLink = onError(({ graphQLErrors, networkError }: any) => {
-  if (graphQLErrors) {
-    for (const err of graphQLErrors) {
+const errorLink = new ErrorLink(({ error }) => {
+  if (CombinedGraphQLErrors.is(error)) {
+    for (const err of error.errors) {
       const isUnauthorized =
         err.extensions?.code === 'UNAUTHENTICATED' ||
         err.message?.toLowerCase().includes('unauthorized') ||
@@ -22,16 +23,14 @@ const errorLink = onError(({ graphQLErrors, networkError }: any) => {
           // Redirect to login if not already on public auth pages
           const pathname = window.location.pathname;
           if (!pathname.startsWith('/login') && !pathname.startsWith('/register')) {
-            window.location.href = '/login?reason=expired';
+            window.location.replace('/login?reason=expired');
           }
         }
         break;
       }
     }
-  }
-
-  if (networkError) {
-    console.error(`[Network error]: ${networkError}`);
+  } else {
+    console.error(`[Network error]: ${error}`);
   }
 });
 

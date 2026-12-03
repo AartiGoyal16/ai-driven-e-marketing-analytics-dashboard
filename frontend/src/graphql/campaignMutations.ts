@@ -330,6 +330,7 @@ export const ME_QUERY = gql`
       id
       email
       role
+      created_at
     }
   }
 `;

@@ -1,9 +1,29 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import CampaignModal from '@/components/CampaignModal';
 import ExportModal from '@/components/ExportModal';
 import AnalyticsCharts from '@/components/AnalyticsCharts';
+import Sidebar from '@/components/Sidebar';
+import ProfileModal from '@/components/ProfileModal';
+import SettingsView from '@/components/SettingsView';
+import { ThemeProvider, useTheme } from '@/components/ThemeProvider';
+import { UserProfileDetails } from '@/lib/userProfile';
+
+const mockUser = {
+  id: '42',
+  email: 'alex.morgan@marketpulse.ai',
+  role: 'admin',
+  created_at: '2026-01-15T10:00:00.000Z',
+};
+
+const mockProfile: UserProfileDetails = {
+  displayName: 'Alex Morgan',
+  jobTitle: 'Growth Lead',
+  company: 'MarketPulse Labs',
+  bio: 'Scaling multi-channel ROAS.',
+  avatarAccent: 'blue',
+};
 
 describe('CampaignModal Component', () => {
   it('renders modal with correct title and fields when open', () => {
@@ -99,5 +119,154 @@ describe('AnalyticsCharts Component', () => {
     expect(screen.getByText(/Spend Over Time/i)).toBeDefined();
     expect(screen.getByText(/Clicks & Conversions/i)).toBeDefined();
     expect(screen.getByText(/CTR & CPC/i)).toBeDefined();
+  });
+});
+
+describe('Sidebar, Profile, Settings & Theme', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.classList.add('dark');
+  });
+
+  it('renders left panel navigation with bottom profile, settings, theme toggle, and logout', () => {
+    const onSelectTab = vi.fn();
+    const onOpenProfile = vi.fn();
+    const onLogout = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <Sidebar
+          activeTab="campaigns"
+          onSelectTab={onSelectTab}
+          user={mockUser}
+          profile={mockProfile}
+          onOpenProfile={onOpenProfile}
+          onLogout={onLogout}
+          collapsed={false}
+          onToggleCollapse={vi.fn()}
+          mobileOpen={false}
+          onCloseMobile={vi.fn()}
+        />
+      </ThemeProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /open user profile details/i }));
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+    expect(onSelectTab).toHaveBeenCalledWith('settings');
+
+    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggles between dark and light theme via ThemeProvider', () => {
+    function ThemeProbe() {
+      const { theme, toggleTheme } = useTheme();
+      return (
+        <button type="button" onClick={toggleTheme}>
+          Theme:{theme}
+        </button>
+      );
+    }
+
+    render(
+      <ThemeProvider>
+        <ThemeProbe />
+      </ThemeProvider>
+    );
+
+    const btn = screen.getByRole('button', { name: /Theme:/i });
+    expect(btn.textContent).toBe('Theme:dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    fireEvent.click(btn);
+    expect(btn.textContent).toBe('Theme:light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  it('renders ProfileModal with user details and edit/logout actions', () => {
+    const onEditProfile = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <ProfileModal
+        isOpen={true}
+        onClose={onClose}
+        user={mockUser}
+        profile={mockProfile}
+        onEditProfile={onEditProfile}
+        onLogout={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Alex Morgan')).toBeDefined();
+    expect(screen.getByText('alex.morgan@marketpulse.ai')).toBeDefined();
+    expect(screen.getByText('Administrator')).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
+    expect(onClose).toHaveBeenCalled();
+    expect(onEditProfile).toHaveBeenCalled();
+  });
+
+  it('allows updating profile details and changing theme in SettingsView', () => {
+    const onSaveProfile = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <SettingsView
+          user={mockUser}
+          profile={mockProfile}
+          onSaveProfile={onSaveProfile}
+          onLogout={vi.fn()}
+        />
+      </ThemeProvider>
+    );
+
+    const nameInput = screen.getByPlaceholderText(/enter your full name/i);
+    fireEvent.change(nameInput, { target: { value: 'Jordan Taylor' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /save profile changes/i }));
+    expect(onSaveProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        displayName: 'Jordan Taylor',
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /light mode/i }));
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  it('allows logged-in user to change password in SettingsView', async () => {
+    const onChangePassword = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <ThemeProvider>
+        <SettingsView
+          user={mockUser}
+          profile={mockProfile}
+          onSaveProfile={vi.fn()}
+          onChangePassword={onChangePassword}
+          onLogout={vi.fn()}
+        />
+      </ThemeProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /change password/i }));
+    fireEvent.change(screen.getByPlaceholderText(/^current password$/i), {
+      target: { value: 'OldPass123' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/new password \(8\+ chars/i), {
+      target: { value: 'NewPass123' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/confirm new password/i), {
+      target: { value: 'NewPass123' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /update password/i }));
+    await waitFor(() => {
+      expect(onChangePassword).toHaveBeenCalledWith('OldPass123', 'NewPass123');
+      expect(screen.getByText(/password updated successfully/i)).toBeDefined();
+    });
   });
 });

@@ -2,7 +2,9 @@
 
 import React from 'react';
 import { useQuery } from '@apollo/client/react';
+import { BrainCircuit, Crown } from 'lucide-react';
 import { GET_RECOMMENDATION } from '@/graphql/campaignMutations';
+import { RecommendationData, PlatformRanking } from '@/types/graphql';
 
 interface RecommendationCardProps {
   budget: number;
@@ -17,7 +19,7 @@ export default function RecommendationCard({
   audience = 'general_consumers',
   onApplyPlatform,
 }: RecommendationCardProps) {
-  const { data, loading, error } = useQuery<any>(GET_RECOMMENDATION, {
+  const { data, loading, error } = useQuery<RecommendationData>(GET_RECOMMENDATION, {
     variables: {
       budget: Number(budget) || 1000,
       campaignObjective: objective,
@@ -28,8 +30,8 @@ export default function RecommendationCard({
 
   if (loading) {
     return (
-      <div className="bg-gray-900 border border-gray-800 rounded-2xl p-6 text-center text-gray-500 text-xs animate-pulse">
-        🤖 Running prescriptive AI recommendation analysis across all 6 ad platforms...
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center text-slate-500 text-xs animate-pulse">
+        Running prescriptive AI recommendation analysis across all 6 ad platforms...
       </div>
     );
   }
@@ -39,55 +41,82 @@ export default function RecommendationCard({
   const rec = data.getRecommendation;
 
   return (
-    <div className="bg-gradient-to-br from-gray-900 to-gray-950 border border-blue-500/30 rounded-2xl p-6 shadow-xl space-y-5">
-      <div className="flex items-center justify-between pb-3 border-b border-gray-800">
-        <div className="flex items-center gap-2">
-          <span className="text-xl">🧠</span>
+    <div className="bg-gradient-to-br from-white to-slate-50 dark:from-slate-900 dark:to-slate-950 border border-blue-500/30 rounded-2xl p-6 shadow-sm space-y-5">
+      <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400">
+            <BrainCircuit className="w-5 h-5" />
+          </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Prescriptive AI Campaign Recommendation</h3>
-            <p className="text-[11px] text-gray-400">Targeted optimization engine based on historical cross-platform machine learning</p>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Prescriptive AI Campaign Recommendation
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Targeted optimization engine based on historical cross-platform machine learning
+            </p>
           </div>
         </div>
-        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 uppercase">
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase">
           Best Pick: {rec.recommendedPlatform}
         </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-gray-950/80 p-4 rounded-xl border border-gray-800/80 space-y-1">
-          <p className="text-[10px] uppercase font-semibold text-gray-400">Recommended Budget Allocation</p>
-          <p className="text-xl font-extrabold text-blue-400">{rec.recommendedBudgetRange}</p>
-          <p className="text-[11px] text-gray-400">Calibrated to avoid diminishing returns</p>
+        <div className="bg-white dark:bg-slate-950/80 p-4 rounded-xl border border-slate-200 dark:border-slate-800/80 space-y-1">
+          <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">
+            Recommended Budget Allocation
+          </p>
+          <p className="text-xl font-extrabold text-blue-600 dark:text-blue-400">
+            {rec.recommendedBudgetRange}
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Calibrated to avoid diminishing returns
+          </p>
         </div>
 
-        <div className="bg-gray-950/80 p-4 rounded-xl border border-gray-800/80 space-y-1">
-          <p className="text-[10px] uppercase font-semibold text-gray-400">Competitive Advantage</p>
-          <p className="text-xs font-semibold text-emerald-300 mt-1">{rec.comparativeAdvantage}</p>
-          <p className="text-[11px] text-gray-400">Peak expected ROI: {rec.bestPredictedRoi.toFixed(2)}x</p>
+        <div className="bg-white dark:bg-slate-950/80 p-4 rounded-xl border border-slate-200 dark:border-slate-800/80 space-y-1">
+          <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">
+            Competitive Advantage
+          </p>
+          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mt-1">
+            {rec.comparativeAdvantage}
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Peak expected ROI: {rec.bestPredictedRoi.toFixed(2)}x
+          </p>
         </div>
       </div>
 
       {/* Platform Comparative Ranking */}
       <div className="space-y-2 pt-2">
-        <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Projected Platform Rankings</p>
+        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+          Projected Platform Rankings
+        </p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {rec.platformRankings.map((p: any, idx: number) => (
+          {rec.platformRankings.map((p: PlatformRanking, idx: number) => (
             <div
               key={p.platform}
               className={`p-3 rounded-xl border text-xs transition ${
                 idx === 0
-                  ? 'bg-blue-600/10 border-blue-500/50 shadow-md shadow-blue-500/10'
-                  : 'bg-gray-950/60 border-gray-800'
+                  ? 'bg-blue-50 dark:bg-blue-600/10 border-blue-400/60 dark:border-blue-500/50 shadow-sm'
+                  : 'bg-white dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
               }`}
             >
               <div className="flex justify-between items-center mb-1">
-                <span className="font-bold text-white flex items-center gap-1">
-                  {idx === 0 && '👑'} {p.platform}
+                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                  {idx === 0 && <Crown className="w-3.5 h-3.5 text-amber-500" />}
+                  {p.platform}
                 </span>
-                <span className="text-emerald-400 font-mono font-semibold">{p.predicted_roi.toFixed(2)}x</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-mono font-semibold">
+                  {p.predicted_roi.toFixed(2)}x
+                </span>
               </div>
-              <p className="text-[10px] text-gray-400">Clicks: {p.predicted_clicks.toLocaleString()}</p>
-              <p className="text-[10px] text-gray-400">Conv: {p.predicted_conversions.toLocaleString()}</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Clicks: {p.predicted_clicks.toLocaleString()}
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Conv: {p.predicted_conversions.toLocaleString()}
+              </p>
 
               {onApplyPlatform && idx === 0 && (
                 <button

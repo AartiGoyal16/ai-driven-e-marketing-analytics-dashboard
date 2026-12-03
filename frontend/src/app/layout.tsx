@@ -1,12 +1,10 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
 import './globals.css';
 import ApolloWrapper from '@/components/ApolloWrapper';
-
-const inter = Inter({ subsets: ['latin'] });
+import { ThemeProvider } from '@/components/ThemeProvider';
 
 export const metadata: Metadata = {
-  title: 'AI Marketing Analytics',
+  title: 'MarketPulse AI — Marketing Analytics Platform',
   description: 'Predict campaign ROI using AI microservices',
 };
 
@@ -16,9 +14,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className={inter.className}>
-        <ApolloWrapper>{children}</ApolloWrapper>
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body className="font-sans antialiased bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+        <ThemeProvider>
+          <ApolloWrapper>{children}</ApolloWrapper>
+        </ThemeProvider>
       </body>
     </html>
   );

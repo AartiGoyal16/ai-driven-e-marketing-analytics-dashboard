@@ -4,10 +4,13 @@ import React, { useState } from 'react';
 import { useMutation } from '@apollo/client/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { Lock, Mail, Moon, Sparkles, Sun } from 'lucide-react';
 import { REGISTER_MUTATION } from '@/graphql/authMutations';
+import { useTheme } from '@/components/ThemeProvider';
 
 export default function RegisterPage() {
   const router = useRouter();
+  const { theme, toggleTheme } = useTheme();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,7 +32,6 @@ export default function RegisterPage() {
   const validate = () => {
     const newErrors: { email?: string; password?: string; confirmPassword?: string } = {};
 
-    // Email validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!email) {
       newErrors.email = 'Email address is required.';
@@ -37,7 +39,6 @@ export default function RegisterPage() {
       newErrors.email = 'Please enter a valid email address.';
     }
 
-    // Password strength check (min 8 chars, at least 1 letter and 1 number)
     const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!\%*#?&]{8,}$/;
     if (!password) {
       newErrors.password = 'Password is required.';
@@ -46,7 +47,6 @@ export default function RegisterPage() {
         'Password must be at least 8 characters long and contain at least one letter and one number.';
     }
 
-    // Confirm Password check
     if (!confirmPassword) {
       newErrors.confirmPassword = 'Please confirm your password.';
     } else if (password !== confirmPassword) {
@@ -67,85 +67,105 @@ export default function RegisterPage() {
   };
 
   return (
-    <main className="min-h-screen bg-gray-900 text-white flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-gray-800 border border-gray-700 rounded-xl p-8 shadow-2xl">
+    <main className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white flex items-center justify-center p-6 relative transition-colors">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label="Toggle color theme"
+        className="absolute top-5 right-5 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 shadow-sm hover:border-blue-400 transition"
+      >
+        {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-600" />}
+      </button>
+
+      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 shadow-xl">
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-white">Create Account</h1>
-          <p className="text-gray-400 text-sm mt-1">Get started with AI Marketing Analytics</p>
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-violet-500 flex items-center justify-center text-white mx-auto mb-3 shadow-lg shadow-blue-600/25">
+            <Sparkles className="w-6 h-6" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Create Account</h1>
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
+            Get started with AI Marketing Analytics
+          </p>
         </div>
 
         {apiError && (
-          <div className="mb-4 p-3 bg-red-900/50 border border-red-500/50 rounded-lg text-red-200 text-xs">
+          <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-900/50 border border-rose-200 dark:border-rose-500/50 rounded-xl text-rose-700 dark:text-rose-200 text-xs">
             {apiError.message}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Email Input */}
           <div>
-            <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1">
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
               Email Address
             </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@example.com"
-              className={`w-full px-4 py-3 bg-gray-900 border ${
-                errors.email ? 'border-red-500' : 'border-gray-700'
-              } rounded-lg text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
-            />
-            {errors.email && <p className="text-red-400 text-xs mt-1">{errors.email}</p>}
+            <div className="relative">
+              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                className={`w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-950 border ${
+                  errors.email ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
+                } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
+              />
+            </div>
+            {errors.email && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.email}</p>}
           </div>
 
-          {/* Password Input */}
           <div>
-            <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1">
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
               Password
             </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Min 8 chars, 1 letter & 1 number"
-              className={`w-full px-4 py-3 bg-gray-900 border ${
-                errors.password ? 'border-red-500' : 'border-gray-700'
-              } rounded-lg text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
-            />
-            {errors.password && <p className="text-red-400 text-xs mt-1">{errors.password}</p>}
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Min 8 chars, 1 letter & 1 number"
+                className={`w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-950 border ${
+                  errors.password ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
+                } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
+              />
+            </div>
+            {errors.password && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.password}</p>}
           </div>
 
-          {/* Confirm Password Input */}
           <div>
-            <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1">
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
               Confirm Password
             </label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter password"
-              className={`w-full px-4 py-3 bg-gray-900 border ${
-                errors.confirmPassword ? 'border-red-500' : 'border-gray-700'
-              } rounded-lg text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
-            />
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+                className={`w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-950 border ${
+                  errors.confirmPassword ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
+                } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition`}
+              />
+            </div>
             {errors.confirmPassword && (
-              <p className="text-red-400 text-xs mt-1">{errors.confirmPassword}</p>
+              <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.confirmPassword}</p>
             )}
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800 font-semibold rounded-lg shadow-md transition duration-150"
+            className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800 text-white font-semibold rounded-xl shadow-lg shadow-blue-600/20 transition duration-150"
           >
             {loading ? 'Creating Account...' : 'Register'}
           </button>
         </form>
 
-        <p className="text-xs text-center text-gray-400 mt-6">
+        <p className="text-xs text-center text-slate-500 dark:text-slate-400 mt-6">
           Already have an account?{' '}
-          <Link href="/login" className="text-blue-400 hover:underline font-medium">
+          <Link href="/login" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">
             Sign in
           </Link>
         </p>

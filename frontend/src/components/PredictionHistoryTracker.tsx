@@ -7,12 +7,19 @@ import { GET_PREDICTION_HISTORY, GET_PREDICTION_STATS, UPDATE_ACTUAL_ROI_MUTATIO
 import { PredictionStatsData, PredictionHistoryData, PredictionHistoryItem } from '@/types/graphql';
 import DataSourceBadge from '@/components/DataSourceBadge';
 import { formatUsd } from '@/lib/formatters';
+import { canMutatePredictions, normalizeRoleKey } from '@/lib/roles';
 
 interface PredictionHistoryTrackerProps {
   activeDataSource?: string;
+  userRole?: string;
 }
 
-export default function PredictionHistoryTracker({ activeDataSource }: PredictionHistoryTrackerProps) {
+export default function PredictionHistoryTracker({
+  activeDataSource,
+  userRole,
+}: PredictionHistoryTrackerProps) {
+  const canAudit = userRole ? canMutatePredictions(userRole) : true;
+  const roleKey = userRole ? normalizeRoleKey(userRole) : 'analyst';
   const initialSource = activeDataSource && activeDataSource !== 'All' ? activeDataSource : 'All';
   const [page, setPage] = useState(1);
   const [sourceFilter, setSourceFilter] = useState(initialSource);
@@ -82,7 +89,11 @@ export default function PredictionHistoryTracker({ activeDataSource }: Predictio
             Prediction History & Actual ROI Tracker
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Audit historical AI forecasts against verified post-campaign realized ROI multipliers.
+            {roleKey === 'super_admin'
+              ? 'Platform owner forecast history: audit AI forecasts against realized post-campaign ROI.'
+              : roleKey === 'org_admin' || roleKey === 'admin' || roleKey === 'marketing_head'
+              ? 'Organization-wide scope: audit team AI forecasts against realized post-campaign ROI multipliers.'
+              : 'Audit historical AI forecasts against verified post-campaign realized ROI multipliers.'}
           </p>
         </div>
 
@@ -243,16 +254,20 @@ export default function PredictionHistoryTracker({ activeDataSource }: Predictio
                     </td>
                     <td className="py-3 px-4 text-right">
                       {!isEditing && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(item.id);
-                            setActualRoiInput(hasActual && item.actualRoi != null ? item.actualRoi.toString() : '');
-                          }}
-                          className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] rounded-lg transition"
-                        >
-                          {hasActual ? 'Edit Actual' : '+ Log Actual'}
-                        </button>
+                        canAudit ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(item.id);
+                              setActualRoiInput(hasActual && item.actualRoi != null ? item.actualRoi.toString() : '');
+                            }}
+                            className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] rounded-lg transition"
+                          >
+                            {hasActual ? 'Edit Actual' : '+ Log Actual'}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">Read-only</span>
+                        )
                       )}
                     </td>
                   </tr>

@@ -48,6 +48,7 @@ const setupDatabase = async () => {
                 data_source VARCHAR(50) NOT NULL DEFAULT 'historical_demo',
                 dataset_version VARCHAR(100) DEFAULT 'v1-demo',
                 external_campaign_id VARCHAR(255),
+                organization VARCHAR(255),
                 imported_at TIMESTAMP,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
@@ -98,6 +99,7 @@ const setupDatabase = async () => {
         const createIndexesSql = `
             CREATE INDEX IF NOT EXISTS idx_campaigns_platform ON campaigns(platform);
             CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status);
+            CREATE INDEX IF NOT EXISTS idx_campaigns_org ON campaigns(organization);
             CREATE INDEX IF NOT EXISTS idx_campaigns_created_at ON campaigns(created_at);
             CREATE INDEX IF NOT EXISTS idx_daily_metrics_campaign_id ON daily_metrics(campaign_id);
             CREATE INDEX IF NOT EXISTS idx_daily_metrics_date ON daily_metrics(date);

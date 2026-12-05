@@ -124,9 +124,11 @@ export default function RegisterPage() {
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-violet-500 flex items-center justify-center text-white mx-auto mb-3 shadow-lg shadow-blue-600/25">
             <Sparkles className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Create Account</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Register New Organization
+          </h1>
           <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
-            Get started with AI Marketing Analytics
+            Onboard your organization and become its Organization Admin
           </p>
         </div>
 
@@ -178,7 +180,7 @@ export default function RegisterPage() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
-                Company / Team
+                Organization / Company
               </label>
               <div className="relative">
                 <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -186,7 +188,7 @@ export default function RegisterPage() {
                   type="text"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  placeholder="e.g. Acme Studio"
+                  placeholder="e.g. Acme Growth"
                   className={`w-full pl-10 pr-3 py-3 bg-slate-50 dark:bg-slate-950 border ${
                     errors.company ? 'border-red-500' : 'border-slate-200 dark:border-slate-800'
                   } rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition text-sm`}
@@ -195,6 +197,10 @@ export default function RegisterPage() {
               {errors.company && <p className="text-red-500 dark:text-red-400 text-xs mt-1">{errors.company}</p>}
             </div>
           </div>
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2">
+            Public signup is for <span className="font-semibold text-slate-700 dark:text-slate-300">new organizations only</span> (you become that company&apos;s Organization Admin). Employees of a pre-registered organization are created by their Organization Admin inside Org Admin Console.
+          </p>
 
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
@@ -260,7 +266,7 @@ export default function RegisterPage() {
             disabled={loading}
             className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800 text-white font-semibold rounded-xl shadow-lg shadow-blue-600/20 transition duration-150"
           >
-            {loading ? 'Creating Account...' : 'Register'}
+            {loading ? 'Registering Organization...' : 'Register Organization'}
           </button>
         </form>
 

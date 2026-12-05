@@ -77,6 +77,7 @@ const mapCampaignRow = (row) => {
         dataSource: row.data_source || 'historical_demo',
         datasetVersion: row.dataset_version || null,
         externalCampaignId: row.external_campaign_id || null,
+        organization: row.organization || null,
         importedAt: row.imported_at || null,
     };
 };
@@ -96,14 +97,19 @@ const mapMetricRow = (row) => {
     };
 };
 
-const getAllCampaigns = async (dataSource = 'All') => {
+const getAllCampaigns = async (dataSource = 'All', organization = null) => {
     try {
         const values = [];
-        let whereSql = '';
+        const clauses = [];
         if (dataSource && dataSource !== 'All') {
             values.push(dataSource.trim().toLowerCase());
-            whereSql = `WHERE LOWER(data_source) = $1`;
+            clauses.push(`LOWER(data_source) = $${values.length}`);
         }
+        if (organization && organization.trim()) {
+            values.push(organization.trim());
+            clauses.push(`LOWER(TRIM(COALESCE(organization, ''))) = LOWER(TRIM($${values.length}))`);
+        }
+        const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
         const result = await pool.query(`SELECT * FROM campaigns ${whereSql} ORDER BY created_at DESC`, values);
         return result.rows.map(mapCampaignRow);
     } catch (error) {
@@ -112,7 +118,7 @@ const getAllCampaigns = async (dataSource = 'All') => {
     }
 };
 
-const getCampaignsPaged = async ({ page = 1, limit = 10, search = '', platform = 'All', status = 'All', dataSource = 'All' } = {}) => {
+const getCampaignsPaged = async ({ page = 1, limit = 10, search = '', platform = 'All', status = 'All', dataSource = 'All', organization = null } = {}) => {
     try {
         const offset = (page - 1) * limit;
         const whereClauses = [];
@@ -136,6 +142,11 @@ const getCampaignsPaged = async ({ page = 1, limit = 10, search = '', platform =
         if (dataSource && dataSource !== 'All') {
             values.push(dataSource.toLowerCase());
             whereClauses.push(`LOWER(data_source) = $${values.length}`);
+        }
+
+        if (organization && organization.trim()) {
+            values.push(organization.trim());
+            whereClauses.push(`LOWER(TRIM(COALESCE(organization, ''))) = LOWER(TRIM($${values.length}))`);
         }
 
         const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
@@ -179,14 +190,23 @@ const getCampaignById = async (id) => {
     }
 };
 
-const createCampaign = async (name, platform, budget, status = 'active', dataSource = 'preview_tracking', datasetVersion = 'live-preview') => {
+const createCampaign = async (
+    name,
+    platform,
+    budget,
+    status = 'active',
+    dataSource = 'preview_tracking',
+    datasetVersion = 'live-preview',
+    organization = null
+) => {
     try {
+        const cleanOrg = organization && organization.trim() ? organization.trim() : null;
         const query = `
-            INSERT INTO campaigns (name, platform, budget, status, data_source, dataset_version)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO campaigns (name, platform, budget, status, data_source, dataset_version, organization)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             RETURNING *;
         `;
-        const values = [name, platform, budget, status, dataSource, datasetVersion];
+        const values = [name, platform, budget, status, dataSource, datasetVersion, cleanOrg];
 
         const result = await pool.query(query, values);
         return mapCampaignRow(result.rows[0]);
@@ -240,7 +260,7 @@ const deleteCampaign = async (id) => {
     }
 };
 
-const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource = 'All') => {
+const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource = 'All', organization = null) => {
     const bounds = resolveDateFilterBounds({ range, startDate, endDate });
 
     try {
@@ -267,6 +287,13 @@ const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource
             conditions.push(`date <= $${values.length}::date`);
         }
 
+        if (organization && organization.trim()) {
+            values.push(organization.trim());
+            conditions.push(
+                `campaign_id IN (SELECT id FROM campaigns WHERE LOWER(TRIM(COALESCE(organization, ''))) = LOWER(TRIM($${values.length})))`
+            );
+        }
+
         const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
         const query = `SELECT * FROM daily_metrics ${whereSql} ORDER BY date DESC, id DESC`;
 
@@ -278,17 +305,17 @@ const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource
     }
 };
 
-const getPlatformComparison = async (range, dataSource = 'All', startDate = null, endDate = null) => {
+const getPlatformComparison = async (range, dataSource = 'All', startDate = null, endDate = null, organization = null) => {
     const bounds = resolveDateFilterBounds({ range, startDate, endDate });
 
     try {
         const values = [];
-        let campaignSourceFilter = '';
+        const campFilters = [];
         let metricSourceFilter = '';
 
         if (dataSource && dataSource !== 'All') {
             values.push(dataSource.trim().toLowerCase());
-            campaignSourceFilter = `WHERE LOWER(data_source) = $${values.length}`;
+            campFilters.push(`LOWER(data_source) = $${values.length}`);
             metricSourceFilter = `AND LOWER(m.data_source) = $${values.length}`;
         }
 
@@ -301,6 +328,16 @@ const getPlatformComparison = async (range, dataSource = 'All', startDate = null
             values.push(bounds.endDate);
             dateCondition += ` AND m.date <= $${values.length}::date`;
         }
+
+        let metricOrgFilter = '';
+        if (organization && organization.trim()) {
+            values.push(organization.trim());
+            const orgClause = `LOWER(TRIM(COALESCE(organization, ''))) = LOWER(TRIM($${values.length}))`;
+            campFilters.push(orgClause);
+            metricOrgFilter = `AND LOWER(TRIM(COALESCE(c.organization, ''))) = LOWER(TRIM($${values.length}))`;
+        }
+
+        const campaignSourceFilter = campFilters.length > 0 ? `WHERE ${campFilters.join(' AND ')}` : '';
 
         const query = `
             WITH camp_budgets AS (
@@ -323,7 +360,7 @@ const getPlatformComparison = async (range, dataSource = 'All', startDate = null
                     COUNT(m.reported_roi) as reported_roi_count
                 FROM campaigns c
                 JOIN daily_metrics m ON c.id = m.campaign_id
-                WHERE 1=1 ${dateCondition} ${metricSourceFilter}
+                WHERE 1=1 ${dateCondition} ${metricSourceFilter} ${metricOrgFilter}
                 GROUP BY c.platform
             )
             SELECT 

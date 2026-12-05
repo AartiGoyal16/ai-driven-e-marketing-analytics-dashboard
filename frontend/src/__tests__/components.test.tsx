@@ -411,6 +411,30 @@ describe('Sidebar, Profile, Settings & Theme', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  it('Sidebar hides marketing tabs for super_admin and shows only Platform Admin', () => {
+    render(
+      <ThemeProvider>
+        <Sidebar
+          activeTab="admin"
+          onSelectTab={vi.fn()}
+          user={{ ...mockUser, role: 'super_admin', company: 'MarketPulse AI' }}
+          profile={mockProfile}
+          onOpenProfile={vi.fn()}
+          onLogout={vi.fn()}
+          collapsed={false}
+          onToggleCollapse={vi.fn()}
+          mobileOpen={false}
+          onCloseMobile={vi.fn()}
+        />
+      </ThemeProvider>
+    );
+
+    expect(screen.getByRole('button', { name: /Platform Admin/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Campaigns/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Analytics & Charts/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Prediction History/i })).toBeNull();
+  });
+
   it('toggles between dark and light theme via ThemeProvider', () => {
     function ThemeProbe() {
       const { theme, toggleTheme } = useTheme();

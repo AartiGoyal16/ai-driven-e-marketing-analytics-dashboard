@@ -1047,4 +1047,363 @@ describe('API Gateway GraphQL & Security Suite', () => {
             });
         });
     });
+
+    describe('Organization Governance & Multi-Role RBAC', () => {
+        afterEach(() => {
+            jest.restoreAllMocks();
+        });
+
+        test('viewer role is blocked from campaign mutations and savePrediction, while marketing_head can delete campaigns', async () => {
+            const viewerCreate = await testServer.executeOperation(
+                {
+                    query: 'mutation { createCampaign(name: "Viewer Test", platform: "Google", budget: 1000) { id } }',
+                },
+                { contextValue: { user: { userId: 10, role: 'viewer', email: 'viewer@org.com' } } }
+            );
+            expect(viewerCreate.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            const viewerSavePred = await testServer.executeOperation(
+                {
+                    query: `mutation { savePrediction(platform: "Google", budget: 1000, predictedRoi: 1.8, predictedClicks: 300, predictedConversions: 20, confidenceScore: 0.9) { id } }`,
+                },
+                { contextValue: { user: { userId: 10, role: 'viewer', email: 'viewer@org.com' } } }
+            );
+            expect(viewerSavePred.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            const querySpy = jest.spyOn(pool, 'query')
+                .mockResolvedValueOnce({ rows: [{ id: 1, name: 'C1', platform: 'Google', budget: '1000', status: 'active', organization: 'Pixelvyne.AI' }] })
+                .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 1 }] });
+            const headDelete = await testServer.executeOperation(
+                {
+                    query: 'mutation { deleteCampaign(id: "1") }',
+                },
+                { contextValue: { user: { userId: 2, role: 'marketing_head', email: 'head@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(headDelete.body.singleResult.errors).toBeUndefined();
+            expect(headDelete.body.singleResult.data.deleteCampaign).toBe(true);
+            expect(querySpy).toHaveBeenCalled();
+
+            const headAdminCheck = await testServer.executeOperation(
+                { query: 'query { getRegisteredOrganizations { organization totalUsers } }' },
+                { contextValue: { user: { userId: 2, role: 'marketing_head', email: 'head@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(headAdminCheck.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+        });
+
+        test('marketing_head scopes getPredictionStats by organization (company) in SQL', async () => {
+            const querySpy = jest.spyOn(pool, 'query').mockResolvedValueOnce({
+                rows: [
+                    {
+                        total_predictions: '4',
+                        avg_predicted_roi: '1.95',
+                        avg_actual_roi: '1.88',
+                        completed_comparisons: '2',
+                    },
+                ],
+            });
+
+            const res = await testServer.executeOperation(
+                {
+                    query: 'query { getPredictionStats(dataSource: "All") { totalPredictions avgPredictedRoi } }',
+                },
+                { contextValue: { user: { userId: 2, role: 'marketing_head', email: 'head@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(res.body.singleResult.errors).toBeUndefined();
+            expect(res.body.singleResult.data.getPredictionStats.totalPredictions).toBe(4);
+            const [sql, params] = querySpy.mock.calls[0];
+            expect(sql).toContain('LOWER(TRIM(company))');
+            expect(params).toEqual(['Pixelvyne.AI']);
+        });
+
+        test('register requires a non-pre-registered organization and rejects employees of existing companies', async () => {
+            const noCompanyRes = await testServer.executeOperation({
+                query: `mutation { register(email: "orgmember@example.com", password: "Password123", name: "Org Member", jobTitle: "Analyst") { id email } }`,
+            });
+            expect(noCompanyRes.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+            expect(noCompanyRes.body.singleResult.errors[0].message).toMatch(/Organization/i);
+
+            // Mock organization already existing in DB -> public register must reject
+            jest.spyOn(pool, 'query').mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
+            const dupOrgRes = await testServer.executeOperation({
+                query: `mutation { register(email: "emp2@pixelvyne.ai", password: "Password123", name: "Emp Two", jobTitle: "Analyst", company: "Pixelvyne.AI") { id email } }`,
+            });
+            expect(dupOrgRes.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+            expect(dupOrgRes.body.singleResult.errors[0].message).toMatch(/already registered/i);
+
+            // Reserved platform name 'MarketPulse AI' -> rejected so platform name remains unique
+            const reservedPlatformRes = await testServer.executeOperation({
+                query: `mutation { register(email: "fake@mp.ai", password: "Password123", name: "Fake", jobTitle: "Lead", company: "MarketPulse AI") { id email } }`,
+            });
+            expect(reservedPlatformRes.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+            expect(reservedPlatformRes.body.singleResult.errors[0].message).toMatch(/reserved/i);
+        });
+
+        test('only org_admin can createOrganizationUser for their own company; super_admin and marketing_head are forbidden', async () => {
+            const superCreate = await testServer.executeOperation(
+                {
+                    query: `mutation { createOrganizationUser(name: "A", email: "a@pixelvyne.ai", password: "Password123", role: "analyst") { id } }`,
+                },
+                { contextValue: { user: { userId: 5, role: 'super_admin', email: 'super@marketpulse.ai', company: 'MarketPulse AI' } } }
+            );
+            expect(superCreate.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            const headCreate = await testServer.executeOperation(
+                {
+                    query: `mutation { createOrganizationUser(name: "A", email: "a@pixelvyne.ai", password: "Password123", role: "analyst") { id } }`,
+                },
+                { contextValue: { user: { userId: 3, role: 'marketing_head', email: 'head@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(headCreate.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            jest.spyOn(pool, 'query')
+                .mockResolvedValueOnce({ rows: [] }) // getUserByEmail check
+                .mockResolvedValueOnce({ rows: [{ count: '3' }] }) // COUNT(*) FROM users
+                .mockResolvedValueOnce({
+                    rows: [{
+                        id: 15, name: 'Priya Sharma', email: 'priya@pixelvyne.ai', role: 'marketing_head',
+                        job_title: 'Head of Ads', company: 'Pixelvyne.AI', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                    }],
+                });
+
+            const orgAdminCreate = await testServer.executeOperation(
+                {
+                    query: `mutation { createOrganizationUser(name: "Priya Sharma", jobTitle: "Head of Ads", email: "priya@pixelvyne.ai", password: "Password123", role: "marketing_head") { id email role company jobTitle } }`,
+                },
+                { contextValue: { user: { userId: 2, role: 'org_admin', email: 'aartigoyal1122006@gmail.com', company: 'Pixelvyne.AI' } } }
+            );
+            expect(orgAdminCreate.body.singleResult.errors).toBeUndefined();
+            expect(orgAdminCreate.body.singleResult.data.createOrganizationUser).toEqual({
+                id: '15',
+                email: 'priya@pixelvyne.ai',
+                role: 'marketing_head',
+                company: 'Pixelvyne.AI',
+                jobTitle: 'Head of Ads',
+            });
+        });
+
+        test('super_admin cannot change employee roles or delete non-admin employees, but can edit/delete org_admin accounts', async () => {
+            const superRoleRes = await testServer.executeOperation(
+                { query: 'mutation { updateUserRole(id: "2", role: "marketing_head") { id role } }' },
+                { contextValue: { user: { userId: 5, role: 'super_admin', email: 'super@marketpulse.ai', company: 'MarketPulse AI' } } }
+            );
+            expect(superRoleRes.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            // Mock target user #8 as regular analyst inside Pixelvyne.AI -> super_admin cannot edit or delete
+            jest.spyOn(pool, 'query').mockResolvedValueOnce({
+                rows: [{
+                    id: 8, name: 'Regular Analyst', email: 'analyst@pixelvyne.ai', role: 'analyst',
+                    job_title: 'Analyst', company: 'Pixelvyne.AI', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                }],
+            });
+            const superEditAnalyst = await testServer.executeOperation(
+                { query: 'mutation { updateUserBasicInfo(id: "8", name: "Hacked Name") { id } }' },
+                { contextValue: { user: { userId: 5, role: 'super_admin', email: 'super@marketpulse.ai', company: 'MarketPulse AI' } } }
+            );
+            expect(superEditAnalyst.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            // Mock target user #2 as org_admin inside Pixelvyne.AI -> super_admin CAN edit basic info
+            jest.spyOn(pool, 'query')
+                .mockResolvedValueOnce({
+                    rows: [{
+                        id: 2, name: 'Aarti Goyal', email: 'aartigoyal1122006@gmail.com', role: 'org_admin',
+                        job_title: 'Marketing Head', company: 'Pixelvyne.AI', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                    }],
+                })
+                .mockResolvedValueOnce({
+                    rows: [{
+                        id: 2, name: 'Aarti Updated', email: 'aartigoyal1122006@gmail.com', role: 'org_admin',
+                        job_title: 'VP Growth', company: 'Pixelvyne.AI', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                    }],
+                });
+            const superEditOrgAdmin = await testServer.executeOperation(
+                { query: 'mutation { updateUserBasicInfo(id: "2", name: "Aarti Updated", jobTitle: "VP Growth") { id name jobTitle company } }' },
+                { contextValue: { user: { userId: 5, role: 'super_admin', email: 'super@marketpulse.ai', company: 'MarketPulse AI' } } }
+            );
+            expect(superEditOrgAdmin.body.singleResult.errors).toBeUndefined();
+            expect(superEditOrgAdmin.body.singleResult.data.updateUserBasicInfo).toEqual({
+                id: '2', name: 'Aarti Updated', jobTitle: 'VP Growth', company: 'Pixelvyne.AI',
+            });
+        });
+
+        test('org_admin enforces organization isolation across updateUserRole and deleteUser', async () => {
+            const badRoleRes = await testServer.executeOperation(
+                { query: 'mutation { updateUserRole(id: "9", role: "super_admin") { id role } }' },
+                { contextValue: { user: { userId: 2, role: 'org_admin', email: 'admin@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(badRoleRes.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+
+            const selfDemoteRes = await testServer.executeOperation(
+                { query: 'mutation { updateUserRole(id: "2", role: "analyst") { id role } }' },
+                { contextValue: { user: { userId: 2, role: 'org_admin', email: 'admin@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(selfDemoteRes.body.singleResult.errors[0].extensions.code).toBe('BAD_USER_INPUT');
+
+            // Cross-org employee (#12 belongs to Acme Corp) -> FORBIDDEN
+            jest.spyOn(pool, 'query').mockResolvedValueOnce({
+                rows: [{
+                    id: 12, name: 'Other Org User', email: 'u@acme.com', role: 'analyst',
+                    job_title: 'Analyst', company: 'Acme Corp', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                }],
+            });
+            const crossOrgRole = await testServer.executeOperation(
+                { query: 'mutation { updateUserRole(id: "12", role: "marketing_head") { id role } }' },
+                { contextValue: { user: { userId: 2, role: 'org_admin', email: 'admin@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(crossOrgRole.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            // Same-org employee (#9 belongs to Pixelvyne.AI) -> succeeds
+            jest.spyOn(pool, 'query')
+                .mockResolvedValueOnce({
+                    rows: [{
+                        id: 9, name: 'Pixel Employee', email: 'emp@pixelvyne.ai', role: 'analyst',
+                        job_title: 'Analyst', company: 'Pixelvyne.AI', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                    }],
+                })
+                .mockResolvedValueOnce({
+                    rows: [{
+                        id: 9, name: 'Pixel Employee', email: 'emp@pixelvyne.ai', role: 'marketing_head',
+                        job_title: 'Marketing Head', company: 'Pixelvyne.AI', bio: null, avatar_accent: 'blue', created_at: new Date(),
+                    }],
+                });
+            const sameOrgOk = await testServer.executeOperation(
+                { query: 'mutation { updateUserRole(id: "9", role: "marketing_head") { id email role company } }' },
+                { contextValue: { user: { userId: 2, role: 'org_admin', email: 'admin@pixelvyne.ai', company: 'Pixelvyne.AI' } } }
+            );
+            expect(sameOrgOk.body.singleResult.errors).toBeUndefined();
+            expect(sameOrgOk.body.singleResult.data.updateUserRole).toEqual({
+                id: '9', email: 'emp@pixelvyne.ai', role: 'marketing_head', company: 'Pixelvyne.AI',
+            });
+        });
+
+        test('getSystemStats returns registered organizations summary for super_admin', async () => {
+            jest.spyOn(pool, 'query').mockImplementation(async (sql) => {
+                if (sql.includes('FROM users') && sql.includes('GROUP BY')) {
+                    return {
+                        rows: [
+                            {
+                                organization: 'Pixelvyne.AI',
+                                total_users: 2,
+                                admin_count: 1,
+                                marketing_head_count: 1,
+                                analyst_count: 0,
+                                viewer_count: 0,
+                                latest_member_at: new Date('2026-11-01T00:00:00Z'),
+                            },
+                        ],
+                    };
+                }
+                if (sql.includes('FROM users')) {
+                    return {
+                        rows: [
+                            {
+                                id: 2,
+                                name: 'Org Admin User',
+                                email: 'admin@pixelvyne.ai',
+                                role: 'org_admin',
+                                job_title: 'Marketing Head',
+                                company: 'Pixelvyne.AI',
+                                bio: null,
+                                avatar_accent: 'blue',
+                                created_at: new Date('2026-11-01T00:00:00Z'),
+                            },
+                        ],
+                    };
+                }
+                if (sql.includes('FROM campaigns')) {
+                    return { rows: [] };
+                }
+                if (sql.includes('FROM prediction_history')) {
+                    return {
+                        rows: [
+                            {
+                                total_predictions: '3',
+                                avg_predicted_roi: '2.10',
+                                avg_actual_roi: '1.95',
+                                completed_comparisons: '1',
+                            },
+                        ],
+                    };
+                }
+                return { rows: [] };
+            });
+
+            const res = await testServer.executeOperation(
+                {
+                    query: `
+                        query {
+                            getSystemStats {
+                                totalUsers
+                                totalOrganizations
+                                organizations {
+                                    organization
+                                    totalUsers
+                                    adminCount
+                                    marketingHeadCount
+                                }
+                            }
+                        }
+                    `,
+                },
+                { contextValue: { user: { userId: 5, role: 'super_admin', email: 'admin@mp.ai', company: 'MarketPulse AI' } } }
+            );
+
+            expect(res.body.singleResult.errors).toBeUndefined();
+            const stats = res.body.singleResult.data.getSystemStats;
+            expect(stats.totalUsers).toBe(1);
+            expect(stats.totalOrganizations).toBe(1);
+            expect(stats.organizations).toEqual([
+                expect.objectContaining({ organization: 'Pixelvyne.AI', totalUsers: 2, adminCount: 1, marketingHeadCount: 1 }),
+            ]);
+        });
+
+        test('super_admin is blocked from viewing/editing org campaigns, metrics, and predictions, while org queries strictly isolate by organization', async () => {
+            const superCtx = { user: { userId: 5, role: 'super_admin', email: 'aarti1122006@gmail.com', company: 'MarketPulse AI' } };
+
+            const superCamps = await testServer.executeOperation(
+                { query: 'query { getAllCampaigns { id name } }' },
+                { contextValue: superCtx }
+            );
+            expect(superCamps.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            const superMetrics = await testServer.executeOperation(
+                { query: 'query { getDailyMetrics(range: "all") { id } }' },
+                { contextValue: superCtx }
+            );
+            expect(superMetrics.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            const superPreds = await testServer.executeOperation(
+                { query: 'query { getPredictionHistory { totalCount } }' },
+                { contextValue: superCtx }
+            );
+            expect(superPreds.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            const superCreateCamp = await testServer.executeOperation(
+                { query: 'mutation { createCampaign(name: "Platform Test", platform: "Google", budget: 1000) { id } }' },
+                { contextValue: superCtx }
+            );
+            expect(superCreateCamp.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+
+            // Organization user strictly filters SQL by COALESCE(organization, '') = company (no organization IS NULL leakage)
+            const campSpy = jest.spyOn(pool, 'query').mockResolvedValueOnce({ rows: [] });
+            const orgCamps = await testServer.executeOperation(
+                { query: 'query { getAllCampaigns { id name } }' },
+                { contextValue: { user: { userId: 2, role: 'org_admin', email: 'aartigoyal1122006@gmail.com', company: 'RoasForge' } } }
+            );
+            expect(orgCamps.body.singleResult.errors).toBeUndefined();
+            const [sql, params] = campSpy.mock.calls[0];
+            expect(sql).not.toContain('organization IS NULL OR');
+            expect(sql).toContain("LOWER(TRIM(COALESCE(organization, ''))) = LOWER(TRIM($1))");
+            expect(params).toEqual(['RoasForge']);
+
+            // Cross-org campaign edit blocked even when campaign belongs to another org
+            jest.spyOn(pool, 'query').mockResolvedValueOnce({
+                rows: [{ id: 2, name: 'Shoes', platform: 'Meta', budget: '10000', status: 'active', organization: 'RoasForge' }],
+            });
+            const crossOrgUpdate = await testServer.executeOperation(
+                { query: 'mutation { updateCampaign(id: "2", name: "Stolen") { id } }' },
+                { contextValue: { user: { userId: 20, role: 'org_admin', email: 'admin@other.com', company: 'OtherOrg' } } }
+            );
+            expect(crossOrgUpdate.body.singleResult.errors[0].extensions.code).toBe('FORBIDDEN');
+        });
+    });
 });

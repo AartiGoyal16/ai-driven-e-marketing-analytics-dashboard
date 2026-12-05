@@ -17,6 +17,7 @@ export const GET_ALL_CAMPAIGNS = gql`
       dataSource
       datasetVersion
       externalCampaignId
+      organization
       importedAt
       created_at
     }
@@ -207,8 +208,8 @@ export const GET_MODEL_EVALUATION = gql`
 `;
 
 export const GET_WHAT_IF_ANALYSIS = gql`
-  query GetWhatIfAnalysis($platform: String!, $baseBudget: Float, $status: String, $campaignObjective: String) {
-    getWhatIfAnalysis(platform: $platform, baseBudget: $baseBudget, status: $status, campaignObjective: $campaignObjective) {
+  query GetWhatIfAnalysis($platform: String!, $baseBudget: Float, $maxBudget: Float, $status: String, $campaignObjective: String) {
+    getWhatIfAnalysis(platform: $platform, baseBudget: $baseBudget, maxBudget: $maxBudget, status: $status, campaignObjective: $campaignObjective) {
       status
       isFallback
       platform
@@ -251,6 +252,8 @@ export const GET_ALL_USERS = gql`
       name
       email
       role
+      jobTitle
+      company
       created_at
     }
   }
@@ -260,6 +263,7 @@ export const GET_SYSTEM_STATS = gql`
   query GetSystemStats {
     getSystemStats {
       totalUsers
+      totalOrganizations
       totalCampaigns
       totalPredictions
       mlEngineStatus
@@ -271,6 +275,15 @@ export const GET_SYSTEM_STATS = gql`
         misses
         writes
         hitRate
+      }
+      organizations {
+        organization
+        totalUsers
+        adminCount
+        marketingHeadCount
+        analystCount
+        viewerCount
+        latestMemberAt
       }
     }
   }
@@ -361,9 +374,45 @@ export const UPDATE_USER_ROLE_MUTATION = gql`
   mutation UpdateUserRole($id: ID!, $role: String!) {
     updateUserRole(id: $id, role: $role) {
       id
+      name
       email
       role
+      jobTitle
+      company
     }
+  }
+`;
+
+export const CREATE_ORGANIZATION_USER_MUTATION = gql`
+  mutation CreateOrganizationUser($name: String!, $jobTitle: String, $email: String!, $password: String!, $role: String) {
+    createOrganizationUser(name: $name, jobTitle: $jobTitle, email: $email, password: $password, role: $role) {
+      id
+      name
+      email
+      role
+      jobTitle
+      company
+      created_at
+    }
+  }
+`;
+
+export const UPDATE_USER_BASIC_INFO_MUTATION = gql`
+  mutation UpdateUserBasicInfo($id: ID!, $name: String, $jobTitle: String, $company: String, $email: String) {
+    updateUserBasicInfo(id: $id, name: $name, jobTitle: $jobTitle, company: $company, email: $email) {
+      id
+      name
+      email
+      role
+      jobTitle
+      company
+    }
+  }
+`;
+
+export const DELETE_USER_MUTATION = gql`
+  mutation DeleteUser($id: ID!) {
+    deleteUser(id: $id)
   }
 `;
 

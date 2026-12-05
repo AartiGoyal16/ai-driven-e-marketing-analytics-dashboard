@@ -23,6 +23,7 @@ const ensureCompatibleSchema = async (clientOrPool = pool) => {
                     ADD COLUMN IF NOT EXISTS data_source VARCHAR(50) NOT NULL DEFAULT 'historical_demo',
                     ADD COLUMN IF NOT EXISTS dataset_version VARCHAR(100) DEFAULT 'v1-demo',
                     ADD COLUMN IF NOT EXISTS external_campaign_id VARCHAR(255),
+                    ADD COLUMN IF NOT EXISTS organization VARCHAR(255),
                     ADD COLUMN IF NOT EXISTS imported_at TIMESTAMP;
             END IF;
 

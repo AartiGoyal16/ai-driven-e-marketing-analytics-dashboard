@@ -21,6 +21,7 @@ import {
 import { User } from '@/types/graphql';
 import { useTheme } from '@/components/ThemeProvider';
 import { AVATAR_ACCENTS, getInitials, UserProfileDetails } from '@/lib/userProfile';
+import { isAdminRole, isSuperAdminRole } from '@/lib/roles';
 
 export type DashboardTab =
   | 'campaigns'
@@ -57,7 +58,8 @@ export default function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const { theme, toggleTheme } = useTheme();
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminRole(user.role);
+  const isSuperAdmin = isSuperAdminRole(user.role);
   const accent = AVATAR_ACCENTS[profile.avatarAccent] || AVATAR_ACCENTS.blue;
   const initials = getInitials(profile.displayName, user.email);
 
@@ -72,7 +74,12 @@ export default function Sidebar({
     { id: 'predictor', label: 'AI ROI Predictor', icon: Sparkles },
     { id: 'whatif', label: 'What-If Simulator', icon: SlidersHorizontal },
     { id: 'history', label: 'Prediction History', icon: History },
-    { id: 'admin', label: 'Admin Console', icon: ShieldCheck, adminOnly: true },
+    {
+      id: 'admin',
+      label: isSuperAdmin ? 'Platform Admin' : 'Org Admin Console',
+      icon: ShieldCheck,
+      adminOnly: true,
+    },
   ];
 
   const handleNavClick = (tab: DashboardTab) => {
@@ -138,7 +145,10 @@ export default function Sidebar({
         )}
 
         {navItems
-          .filter((item) => !item.adminOnly || isAdmin)
+          .filter((item) => {
+            if (isSuperAdmin) return item.id === 'admin';
+            return !item.adminOnly || isAdmin;
+          })
           .map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

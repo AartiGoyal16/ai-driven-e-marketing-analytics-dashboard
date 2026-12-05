@@ -24,6 +24,7 @@ import {
   getInitials,
   UserProfileDetails,
 } from '@/lib/userProfile';
+import { getRoleMeta } from '@/lib/roles';
 
 interface SettingsViewProps {
   user: User;
@@ -344,7 +345,10 @@ export default function SettingsView({
                   Account & Security
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Access level: <span className="uppercase font-semibold">{user.role}</span>
+                  Access level: <span className="uppercase font-semibold">{getRoleMeta(user.role).label}</span>
+                </p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                  {getRoleMeta(user.role).permissionsSummary}
                 </p>
               </div>
             </div>

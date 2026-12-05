@@ -15,12 +15,22 @@ const {
     getDatasetImports
 } = require('../models/campaignModel');
 const {
+    ALLOWED_ROLES,
+    ORG_ASSIGNABLE_ROLES,
+    ORG_ADMIN_ROLES,
     createUser,
     getUserByEmail,
     getUserById,
     getUserAuthById,
     getAllUsers,
+    organizationExists,
+    getAllOrganizationAdmins,
+    getUsersByOrganization,
+    getOrganizationsSummary,
+    summarizeOrganizations,
     updateUserRole,
+    updateUserBasicInfo,
+    deleteUserById,
     updateUserProfile,
     updateUserPassword
 } = require('../models/userModel');
@@ -46,7 +56,12 @@ const { normalizePlatform } = require('../services/csvIngestion');
 
 const setAuthCookie = (res, user) => {
     const token = jwt.sign(
-        { userId: user.id, role: user.role, email: user.email },
+        {
+            userId: user.id,
+            role: user.role,
+            email: user.email,
+            company: user.company || null
+        },
         process.env.JWT_SECRET,
         { expiresIn: '1d' }
     );
@@ -74,6 +89,59 @@ const requireRole = (context, allowedRoles = ['admin']) => {
             extensions: { code: 'FORBIDDEN' }
         });
     }
+};
+
+const ADMIN_CONSOLE_ROLES = ['super_admin', 'org_admin', 'admin'];
+const MARKETING_WRITER_ROLES = ['org_admin', 'admin', 'marketing_head', 'analyst', 'user'];
+const MARKETING_LEAD_ROLES = ['org_admin', 'admin', 'marketing_head'];
+const RESERVED_PLATFORM_NAMES = ['marketpulse ai', 'marketpulse'];
+
+const rejectSuperAdminMarketingAccess = (context) => {
+    if (context?.user?.role === 'super_admin') {
+        throw new GraphQLError(
+            'Forbidden: Platform Super Admin cannot view or access organization campaigns, metrics, or forecast data.',
+            { extensions: { code: 'FORBIDDEN' } }
+        );
+    }
+};
+
+const isReservedPlatformName = (name) =>
+    RESERVED_PLATFORM_NAMES.includes(String(name || '').trim().toLowerCase());
+
+const resolveActorCompany = async (context) => {
+    if (!context?.user) return null;
+    if (typeof context.user.company === 'string' && context.user.company.trim()) {
+        return context.user.company.trim();
+    }
+    if (context.user.company === null) return null;
+    const dbUser = await getUserById(context.user.userId);
+    return dbUser?.company?.trim() || null;
+};
+
+const getCampaignOrgScope = (context) => {
+    if (!context?.user || context.user.role === 'super_admin') return null;
+    if (typeof context.user.company === 'string' && context.user.company.trim()) {
+        return context.user.company.trim();
+    }
+    return null;
+};
+
+const resolvePredictionScope = async (context) => {
+    const role = context.user?.role;
+    if (role === 'org_admin' || role === 'admin' || role === 'marketing_head') {
+        let company = context.user.company;
+        if (company === undefined) {
+            const dbUser = await getUserById(context.user.userId);
+            company = dbUser?.company || null;
+        }
+        if (company && company.trim()) {
+            return { userId: null, company: company.trim() };
+        }
+        if (role === 'admin' || role === 'org_admin') {
+            return { userId: null, company: null };
+        }
+    }
+    return { userId: context.user.userId, company: null };
 };
 
 const ALLOWED_PLATFORMS = ['google', 'meta', 'facebook', 'instagram', 'linkedin', 'tiktok', 'twitter', 'x', 'youtube'];
@@ -203,6 +271,7 @@ const resolvers = {
     Query: {
         getAllCampaigns: async (_, { dataSource = 'All', kaggleDatasetId } = {}, context) => {
             requireAuth(context);
+            rejectSuperAdminMarketingAccess(context);
             if (kaggleDatasetId) {
                 try {
                     return await queryKaggleCampaigns(kaggleDatasetId);
@@ -210,21 +279,31 @@ const resolvers = {
                     throw mapKaggleError(err);
                 }
             }
-            return await getAllCampaigns(dataSource);
+            return await getAllCampaigns(dataSource, getCampaignOrgScope(context));
         },
 
         getCampaignsPaged: async (_, { page = 1, limit = 10, search = '', platform = 'All', status = 'All', dataSource = 'All' }, context) => {
             requireAuth(context);
-            return await getCampaignsPaged({ page, limit, search, platform, status, dataSource });
+            rejectSuperAdminMarketingAccess(context);
+            return await getCampaignsPaged({ page, limit, search, platform, status, dataSource, organization: getCampaignOrgScope(context) });
         },
 
         getCampaignById: async (_, { id }, context) => {
             requireAuth(context);
-            return await getCampaignById(id);
+            rejectSuperAdminMarketingAccess(context);
+            const camp = await getCampaignById(id);
+            const scopeOrg = getCampaignOrgScope(context);
+            if (camp && scopeOrg && (!camp.organization || camp.organization.trim().toLowerCase() !== scopeOrg.toLowerCase())) {
+                throw new GraphQLError('Forbidden: Campaign belongs to another organization.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            return camp;
         },
 
         getDailyMetrics: async (_, { campaignId, startDate, endDate, range, dataSource = 'All', kaggleDatasetId }, context) => {
             requireAuth(context);
+            rejectSuperAdminMarketingAccess(context);
             if (kaggleDatasetId) {
                 try {
                     return await queryKaggleDailyMetrics(kaggleDatasetId, {
@@ -238,7 +317,7 @@ const resolvers = {
                 }
             }
             try {
-                return await getDailyMetrics(campaignId, startDate, endDate, range, dataSource);
+                return await getDailyMetrics(campaignId, startDate, endDate, range, dataSource, getCampaignOrgScope(context));
             } catch (err) {
                 if (err.code === 'BAD_USER_INPUT') {
                     throw new GraphQLError(err.message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -249,6 +328,7 @@ const resolvers = {
 
         getPlatformComparison: async (_, { range, startDate, endDate, dataSource = 'All', kaggleDatasetId }, context) => {
             requireAuth(context);
+            rejectSuperAdminMarketingAccess(context);
             if (kaggleDatasetId) {
                 try {
                     return await queryKagglePlatformComparison(kaggleDatasetId, { range, startDate, endDate });
@@ -257,7 +337,7 @@ const resolvers = {
                 }
             }
             try {
-                return await getPlatformComparison(range, dataSource, startDate, endDate);
+                return await getPlatformComparison(range, dataSource, startDate, endDate, getCampaignOrgScope(context));
             } catch (err) {
                 if (err.code === 'BAD_USER_INPUT') {
                     throw new GraphQLError(err.message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -417,15 +497,17 @@ const resolvers = {
 
         getPredictionHistory: async (_, { page = 1, limit = 20, dataSource = 'All' }, context) => {
             requireAuth(context);
-            // Non-admins see their own history; admins see all
-            const userId = context.user.role === 'admin' ? null : context.user.userId;
-            return await getPredictionHistory({ userId, dataSource, page, limit });
+            rejectSuperAdminMarketingAccess(context);
+            // Org Admin & Marketing Head see their organization; analysts/viewers see their own
+            const scope = await resolvePredictionScope(context);
+            return await getPredictionHistory({ ...scope, dataSource, page, limit });
         },
 
         getPredictionStats: async (_, { dataSource = 'All' } = {}, context) => {
             requireAuth(context);
-            const userId = context.user.role === 'admin' ? null : context.user.userId;
-            return await getPredictionStats({ userId, dataSource });
+            rejectSuperAdminMarketingAccess(context);
+            const scope = await resolvePredictionScope(context);
+            return await getPredictionStats({ ...scope, dataSource });
         },
 
         getModelEvaluation: async (_, __, context) => {
@@ -484,10 +566,18 @@ const resolvers = {
             };
         },
 
-        getWhatIfAnalysis: async (_, { platform, baseBudget = 5000, status = 'active', campaignObjective = 'conversions' }, context) => {
+        getWhatIfAnalysis: async (_, { platform, baseBudget = 5000, maxBudget = null, status = 'active', campaignObjective = 'conversions' }, context) => {
             requireAuth(context);
             validateCampaignInput({ platform, budget: baseBudget, status });
             validatePredictionInputs({ campaign_objective: campaignObjective });
+            if (maxBudget !== undefined && maxBudget !== null) {
+                const numMax = Number(maxBudget);
+                if (!Number.isFinite(numMax) || numMax <= 0 || numMax > 100000) {
+                    throw new GraphQLError('Validation Error: Max simulation budget must be between $1 and $100,000.', {
+                        extensions: { code: 'BAD_USER_INPUT' }
+                    });
+                }
+            }
 
             try {
                 const mlUrl = `${process.env.ML_ENGINE_URL || 'http://127.0.0.1:8000'}/what-if`;
@@ -498,6 +588,7 @@ const resolvers = {
                         platform,
                         status,
                         base_budget: Number(baseBudget),
+                        max_budget: maxBudget !== undefined && maxBudget !== null ? Number(maxBudget) : undefined,
                         campaign_objective: campaignObjective
                     }),
                     signal: AbortSignal.timeout(5000)
@@ -521,8 +612,17 @@ const resolvers = {
 
             // Input-aware fallback curve including baseBudget (never hardcoded $1,000)
             const baseTiers = [500, 1000, 2500, 5000, 7500, 10000, 15000, 25000, 50000];
+            const extendedTiers = [...baseTiers, 75000, 100000];
             const cleanBase = Math.round(Number(baseBudget) * 100) / 100;
-            const tiers = Array.from(new Set([...baseTiers, cleanBase])).sort((a, b) => a - b);
+            let tiers;
+            if (maxBudget !== undefined && maxBudget !== null) {
+                const cap = Math.round(Math.min(100000, Math.max(100, Number(maxBudget))) * 100) / 100;
+                const combined = [...extendedTiers.filter((t) => t <= cap), cap];
+                if (cleanBase <= cap) combined.push(cleanBase);
+                tiers = Array.from(new Set(combined)).sort((a, b) => a - b);
+            } else {
+                tiers = Array.from(new Set([...baseTiers, cleanBase])).sort((a, b) => a - b);
+            }
             const scenarios = tiers.map((b) => {
                 const { estRoi, estClicks, estConv } = computeDynamicFallbackScore({
                     platform: platform.trim().toLowerCase(),
@@ -620,18 +720,60 @@ const resolvers = {
         },
 
         getAllUsers: async (_, __, context) => {
-            requireRole(context, ['admin']);
-            return await getAllUsers();
+            requireRole(context, ADMIN_CONSOLE_ROLES);
+            if (context.user.role === 'super_admin') {
+                return await getAllOrganizationAdmins();
+            }
+            const actorCompany = await resolveActorCompany(context);
+            if (actorCompany) {
+                return await getUsersByOrganization(actorCompany);
+            }
+            if (context.user.role === 'admin') {
+                return await getAllUsers();
+            }
+            throw new GraphQLError('Forbidden: Organization membership is required.', {
+                extensions: { code: 'FORBIDDEN' }
+            });
+        },
+
+        getRegisteredOrganizations: async (_, __, context) => {
+            requireRole(context, ADMIN_CONSOLE_ROLES);
+            if (context.user.role === 'super_admin') {
+                return await getOrganizationsSummary();
+            }
+            const actorCompany = await resolveActorCompany(context);
+            if (actorCompany) {
+                return await getOrganizationsSummary(actorCompany);
+            }
+            return context.user.role === 'admin' ? await getOrganizationsSummary() : [];
         },
 
         getSystemStats: async (_, __, context) => {
-            requireRole(context, ['admin']);
-            const [users, camps, predStats, cache] = await Promise.all([
-                getAllUsers(),
-                getAllCampaigns(),
-                getPredictionStats(),
+            requireRole(context, ADMIN_CONSOLE_ROLES);
+            const isSuper = context.user.role === 'super_admin';
+            const actorCompany = isSuper ? null : await resolveActorCompany(context);
+
+            const [users, orgsFromDb, camps, predStats, cache] = await Promise.all([
+                isSuper
+                    ? getAllOrganizationAdmins()
+                    : actorCompany
+                    ? getUsersByOrganization(actorCompany)
+                    : getAllUsers(),
+                isSuper
+                    ? getOrganizationsSummary()
+                    : actorCompany
+                    ? getOrganizationsSummary(actorCompany)
+                    : Promise.resolve(null),
+                isSuper ? Promise.resolve([]) : getAllCampaigns('All', actorCompany),
+                isSuper
+                    ? Promise.resolve({ totalPredictions: 0 })
+                    : getPredictionStats(actorCompany ? { company: actorCompany } : {}),
                 getCacheStats()
             ]);
+
+            const organizations = orgsFromDb && orgsFromDb.length > 0
+                ? orgsFromDb
+                : summarizeOrganizations(users);
 
             let mlHealth = 'Online (FastAPI :8000)';
             let bestModel = 'Gradient Boosting';
@@ -649,11 +791,13 @@ const resolvers = {
 
             return {
                 totalUsers: users.length,
+                totalOrganizations: organizations.length,
                 totalCampaigns: camps.length,
                 totalPredictions: predStats.totalPredictions,
                 cache,
                 mlEngineStatus: mlHealth,
-                bestModel
+                bestModel,
+                organizations
             };
         },
 
@@ -691,12 +835,21 @@ const resolvers = {
 
     Mutation: {
         createCampaign: async (_, { name, platform, budget, status = 'active' }, context) => {
-            requireAuth(context);
+            requireRole(context, MARKETING_WRITER_ROLES);
             validateCampaignInput({ name, platform, budget, status });
 
             const normalizedPlatform = normalizePlatform(platform) || platform.trim();
             const normalizedStatus = status.trim().toLowerCase();
-            const campaign = await createCampaign(name.trim(), normalizedPlatform, Number(budget), normalizedStatus);
+            const actorCompany = getCampaignOrgScope(context);
+            const campaign = await createCampaign(
+                name.trim(),
+                normalizedPlatform,
+                Number(budget),
+                normalizedStatus,
+                'preview_tracking',
+                'live-preview',
+                actorCompany
+            );
             // Invalidate caches via SCAN
             await invalidatePattern('campaigns:*');
             await invalidatePattern('metrics:*');
@@ -704,8 +857,23 @@ const resolvers = {
         },
 
         updateCampaign: async (_, { id, name, platform, budget, status }, context) => {
-            requireAuth(context);
+            requireRole(context, MARKETING_WRITER_ROLES);
             validateCampaignInput({ name, platform, budget, status });
+
+            const scopeOrg = getCampaignOrgScope(context);
+            if (scopeOrg) {
+                const existingCamp = await getCampaignById(id);
+                if (!existingCamp) {
+                    throw new GraphQLError(`Campaign #${id} not found.`, {
+                        extensions: { code: 'NOT_FOUND' }
+                    });
+                }
+                if (!existingCamp.organization || existingCamp.organization.trim().toLowerCase() !== scopeOrg.toLowerCase()) {
+                    throw new GraphQLError('Forbidden: Cannot edit campaigns belonging to another organization.', {
+                        extensions: { code: 'FORBIDDEN' }
+                    });
+                }
+            }
 
             const cleanName = name !== undefined ? name.trim() : undefined;
             const normalizedPlatform = platform !== undefined ? (normalizePlatform(platform) || platform.trim()) : undefined;
@@ -725,7 +893,21 @@ const resolvers = {
         },
 
         deleteCampaign: async (_, { id }, context) => {
-            requireRole(context, ['admin']);
+            requireRole(context, MARKETING_LEAD_ROLES);
+            const scopeOrg = getCampaignOrgScope(context);
+            if (scopeOrg) {
+                const existingCamp = await getCampaignById(id);
+                if (!existingCamp) {
+                    throw new GraphQLError(`Campaign #${id} not found.`, {
+                        extensions: { code: 'NOT_FOUND' }
+                    });
+                }
+                if (!existingCamp.organization || existingCamp.organization.trim().toLowerCase() !== scopeOrg.toLowerCase()) {
+                    throw new GraphQLError('Forbidden: Cannot delete campaigns belonging to another organization.', {
+                        extensions: { code: 'FORBIDDEN' }
+                    });
+                }
+            }
             const success = await deleteCampaign(id);
             if (!success) {
                 throw new GraphQLError(`Campaign #${id} not found.`, {
@@ -739,7 +921,7 @@ const resolvers = {
         },
 
         savePrediction: async (_, args, context) => {
-            requireAuth(context);
+            requireRole(context, MARKETING_WRITER_ROLES);
             return await savePrediction({
                 userId: context.user?.userId || null,
                 ...args
@@ -747,7 +929,7 @@ const resolvers = {
         },
 
         updateActualRoi: async (_, { id, actualRoi }, context) => {
-            requireAuth(context);
+            requireRole(context, MARKETING_WRITER_ROLES);
             if (actualRoi === undefined || isNaN(Number(actualRoi)) || Number(actualRoi) < 0) {
                 throw new GraphQLError('Validation Error: Actual ROI must be a non-negative number.', {
                     extensions: { code: 'BAD_USER_INPUT' }
@@ -759,7 +941,20 @@ const resolvers = {
                     extensions: { code: 'NOT_FOUND' }
                 });
             }
-            if (context.user.role !== 'admin' && String(existing.userId) !== String(context.user.userId)) {
+            const isOwner = String(existing.userId) === String(context.user.userId);
+            let hasOrgAccess = false;
+            if ((context.user.role === 'marketing_head' || context.user.role === 'org_admin') && !isOwner && existing.userId) {
+                const actorCompany = await resolveActorCompany(context);
+                const owner = await getUserById(existing.userId);
+                if (
+                    actorCompany &&
+                    owner?.company &&
+                    actorCompany.trim().toLowerCase() === owner.company.trim().toLowerCase()
+                ) {
+                    hasOrgAccess = true;
+                }
+            }
+            if (context.user.role !== 'admin' && !isOwner && !hasOrgAccess) {
                 throw new GraphQLError('Forbidden: You can only update actual ROI on your own prediction records.', {
                     extensions: { code: 'FORBIDDEN' }
                 });
@@ -768,8 +963,198 @@ const resolvers = {
         },
 
         updateUserRole: async (_, { id, role }, context) => {
-            requireRole(context, ['admin']);
-            return await updateUserRole(id, role);
+            requireRole(context, ADMIN_CONSOLE_ROLES);
+            if (context.user.role === 'super_admin') {
+                throw new GraphQLError(
+                    'Forbidden: Platform Super Admin cannot change internal roles of client organizations. Only the Organization Admin may manage roles within their own company.',
+                    { extensions: { code: 'FORBIDDEN' } }
+                );
+            }
+            const normalizedRole = String(role || '').trim().toLowerCase();
+            if (!ORG_ASSIGNABLE_ROLES.includes(normalizedRole)) {
+                throw new GraphQLError(
+                    `Validation Error: Role must be one of ${ORG_ASSIGNABLE_ROLES.join(', ')}.`,
+                    { extensions: { code: 'BAD_USER_INPUT' } }
+                );
+            }
+            if (String(id) === String(context.user.userId) && !ORG_ADMIN_ROLES.includes(normalizedRole)) {
+                throw new GraphQLError('Validation Error: You cannot demote your own currently signed-in Admin account.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            const target = await getUserById(id);
+            if (!target || !target.company || !target.company.trim()) {
+                throw new GraphQLError(`Organization user #${id} not found.`, {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+            if (target.role === 'super_admin') {
+                throw new GraphQLError('Forbidden: Cannot modify Platform Super Admin account.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            const actorCompany = await resolveActorCompany(context);
+            if (
+                actorCompany &&
+                target.company.trim().toLowerCase() !== actorCompany.toLowerCase()
+            ) {
+                throw new GraphQLError('Forbidden: You can only manage roles for employees within your own organization.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            const updated = await updateUserRole(id, normalizedRole);
+            if (!updated) {
+                throw new GraphQLError(`User #${id} not found.`, {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+            return updated;
+        },
+
+        createOrganizationUser: async (_, { name, jobTitle, email, password, role = 'analyst' }, context) => {
+            requireRole(context, ORG_ADMIN_ROLES);
+            if (context.user.role === 'super_admin') {
+                throw new GraphQLError(
+                    'Forbidden: Platform Super Admin cannot create internal organization employees. Only the Organization Admin may create employees for their company.',
+                    { extensions: { code: 'FORBIDDEN' } }
+                );
+            }
+            const actorCompany = await resolveActorCompany(context);
+            if (!actorCompany) {
+                throw new GraphQLError('Forbidden: Organization membership is required to create employee accounts.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            if (!name || !name.trim()) {
+                throw new GraphQLError('Validation Error: Employee full name is required.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!email || !emailRegex.test(email.trim())) {
+                throw new GraphQLError('Validation Error: Please provide a valid email address.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/;
+            if (!password || !passwordRegex.test(password)) {
+                throw new GraphQLError('Validation Error: Password must be at least 8 characters long and contain at least one letter and one number.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            const normalizedRole = String(role || 'analyst').trim().toLowerCase();
+            if (!ORG_ASSIGNABLE_ROLES.includes(normalizedRole)) {
+                throw new GraphQLError(
+                    `Validation Error: Role must be one of ${ORG_ASSIGNABLE_ROLES.join(', ')}.`,
+                    { extensions: { code: 'BAD_USER_INPUT' } }
+                );
+            }
+            const existingEmail = await getUserByEmail(email);
+            if (existingEmail) {
+                throw new GraphQLError(`Validation Error: An account with email '${email.trim()}' already exists.`, {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            return await createUser(email, password, normalizedRole, {
+                name: name.trim(),
+                jobTitle: jobTitle?.trim() || null,
+                company: actorCompany,
+            });
+        },
+
+        updateUserBasicInfo: async (_, { id, name, jobTitle, company, email }, context) => {
+            requireRole(context, ADMIN_CONSOLE_ROLES);
+            const target = await getUserById(id);
+            if (!target || !target.company || !target.company.trim()) {
+                throw new GraphQLError(`Organization user #${id} not found.`, {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+
+            if (name !== undefined && name !== null && name.trim().length === 0) {
+                throw new GraphQLError('Validation Error: Name cannot be empty.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            if (email !== undefined && email !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+                throw new GraphQLError('Validation Error: Please provide a valid email address.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+
+            if (context.user.role === 'super_admin') {
+                if (!ORG_ADMIN_ROLES.includes(target.role) && String(target.id) !== String(context.user.userId)) {
+                    throw new GraphQLError(
+                        'Forbidden: Platform Super Admin can only edit basic details of Organization Admin accounts.',
+                        { extensions: { code: 'FORBIDDEN' } }
+                    );
+                }
+                if (company !== undefined && company !== null && company.trim().length === 0) {
+                    throw new GraphQLError('Validation Error: Organization name cannot be empty.', {
+                        extensions: { code: 'BAD_USER_INPUT' }
+                    });
+                }
+                if (
+                    company &&
+                    target.role !== 'super_admin' &&
+                    isReservedPlatformName(company)
+                ) {
+                    throw new GraphQLError(
+                        "Validation Error: Platform name 'MarketPulse AI' is reserved for the platform owner.",
+                        { extensions: { code: 'BAD_USER_INPUT' } }
+                    );
+                }
+                return await updateUserBasicInfo(id, { name, jobTitle, company, email });
+            }
+
+            if (target.role === 'super_admin') {
+                throw new GraphQLError('Forbidden: Cannot edit Platform Super Admin account.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            const actorCompany = await resolveActorCompany(context);
+            if (!actorCompany || target.company.trim().toLowerCase() !== actorCompany.toLowerCase()) {
+                throw new GraphQLError('Forbidden: You can only edit employees within your own organization.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            return await updateUserBasicInfo(id, { name, jobTitle, email });
+        },
+
+        deleteUser: async (_, { id }, context) => {
+            requireRole(context, ADMIN_CONSOLE_ROLES);
+            if (String(id) === String(context.user.userId)) {
+                throw new GraphQLError('Validation Error: You cannot delete your own currently signed-in account.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            const target = await getUserById(id);
+            if (!target || !target.company || !target.company.trim()) {
+                throw new GraphQLError(`Organization user #${id} not found.`, {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+            if (context.user.role === 'super_admin') {
+                if (!ORG_ADMIN_ROLES.includes(target.role)) {
+                    throw new GraphQLError(
+                        'Forbidden: Platform Super Admin can only delete registered Organization Admins.',
+                        { extensions: { code: 'FORBIDDEN' } }
+                    );
+                }
+                return await deleteUserById(id);
+            }
+            if (target.role === 'super_admin') {
+                throw new GraphQLError('Forbidden: Cannot delete Platform Super Admin account.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            const actorCompany = await resolveActorCompany(context);
+            if (!actorCompany || target.company.trim().toLowerCase() !== actorCompany.toLowerCase()) {
+                throw new GraphQLError('Forbidden: You can only delete employees within your own organization.', {
+                    extensions: { code: 'FORBIDDEN' }
+                });
+            }
+            return await deleteUserById(id);
         },
 
         updateProfile: async (_, { name, jobTitle, company, bio, avatarAccent }, context) => {
@@ -778,6 +1163,17 @@ const resolvers = {
                 throw new GraphQLError('Validation Error: Display name cannot be empty.', {
                     extensions: { code: 'BAD_USER_INPUT' }
                 });
+            }
+            if (company !== undefined && (company === null || !company.trim())) {
+                throw new GraphQLError('Validation Error: Organization / company name cannot be empty.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            if (company && context.user.role !== 'super_admin' && isReservedPlatformName(company)) {
+                throw new GraphQLError(
+                    "Validation Error: Platform name 'MarketPulse AI' is reserved for the platform owner.",
+                    { extensions: { code: 'BAD_USER_INPUT' } }
+                );
             }
             return await updateUserProfile(context.user.userId, {
                 name,
@@ -806,8 +1202,32 @@ const resolvers = {
                     extensions: { code: 'BAD_USER_INPUT' }
                 });
             }
+            if (!company || !company.trim()) {
+                throw new GraphQLError('Validation Error: Organization / company name is required.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            if (isReservedPlatformName(company)) {
+                throw new GraphQLError(
+                    "Validation Error: Platform name 'MarketPulse AI' is reserved for the platform owner. Please choose a unique organization name.",
+                    { extensions: { code: 'BAD_USER_INPUT' } }
+                );
+            }
+            const orgAlreadyRegistered = await organizationExists(company);
+            if (orgAlreadyRegistered) {
+                throw new GraphQLError(
+                    `Organization '${company.trim()}' is already registered. Public signup is for new organizations only; ask your Organization Admin to create your employee account inside their Org Admin Console.`,
+                    { extensions: { code: 'BAD_USER_INPUT' } }
+                );
+            }
+            const existingAccount = await getUserByEmail(email);
+            if (existingAccount) {
+                throw new GraphQLError('Validation Error: An account with this email address already exists.', {
+                    extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
 
-            const newUser = await createUser(email, password, 'user', { name, jobTitle, company });
+            const newUser = await createUser(email, password, null, { name, jobTitle, company });
             setAuthCookie(context.res, newUser);
             return newUser;
         },

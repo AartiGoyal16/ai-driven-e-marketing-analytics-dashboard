@@ -38,6 +38,7 @@ const typeDefs = `
         dataSource: String
         datasetVersion: String
         externalCampaignId: String
+        organization: String
         importedAt: DateTime
         created_at: DateTime!
     }
@@ -204,13 +205,25 @@ const typeDefs = `
         hitRate: String!
     }
 
+    type OrganizationSummary {
+        organization: String!
+        totalUsers: Int!
+        adminCount: Int!
+        marketingHeadCount: Int!
+        analystCount: Int!
+        viewerCount: Int!
+        latestMemberAt: DateTime
+    }
+
     type SystemStats {
         totalUsers: Int!
+        totalOrganizations: Int!
         totalCampaigns: Int!
         totalPredictions: Int!
         cache: CacheStats!
         mlEngineStatus: String!
         bestModel: String!
+        organizations: [OrganizationSummary!]!
     }
 
     type PasswordResetResponse {
@@ -310,9 +323,10 @@ const typeDefs = `
         getPredictionHistory(page: Int, limit: Int, dataSource: String): PredictionHistoryConnection!
         getPredictionStats(dataSource: String): PredictionStats!
         getModelEvaluation: ModelEvaluation!
-        getWhatIfAnalysis(platform: String!, baseBudget: Float, status: String, campaignObjective: String): WhatIfResult!
+        getWhatIfAnalysis(platform: String!, baseBudget: Float, maxBudget: Float, status: String, campaignObjective: String): WhatIfResult!
         getRecommendation(budget: Float!, campaignObjective: String, targetAudience: String): RecommendationResult!
         getAllUsers: [User!]!
+        getRegisteredOrganizations: [OrganizationSummary!]!
         getSystemStats: SystemStats!
         getDatasetImports: [DatasetImportRecord!]!
         getDatasetConfigStatus: DatasetConfigStatus!
@@ -340,6 +354,9 @@ const typeDefs = `
         updateActualRoi(id: ID!, actualRoi: Float!): PredictionHistory!
 
         updateUserRole(id: ID!, role: String!): User!
+        createOrganizationUser(name: String!, jobTitle: String, email: String!, password: String!, role: String): User!
+        updateUserBasicInfo(id: ID!, name: String, jobTitle: String, company: String, email: String): User!
+        deleteUser(id: ID!): Boolean!
         updateProfile(name: String!, jobTitle: String, company: String, bio: String, avatarAccent: String): User!
 
         register(name: String, jobTitle: String, company: String, email: String!, password: String!): User!

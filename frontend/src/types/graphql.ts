@@ -29,6 +29,7 @@ export interface Campaign {
   dataSource?: string | null;
   datasetVersion?: string | null;
   externalCampaignId?: string | null;
+  organization?: string | null;
   importedAt?: string | null;
   created_at?: string;
 }
@@ -204,13 +205,25 @@ export interface CacheStats {
   hitRate: string;
 }
 
+export interface OrganizationSummary {
+  organization: string;
+  totalUsers: number;
+  adminCount: number;
+  marketingHeadCount: number;
+  analystCount: number;
+  viewerCount: number;
+  latestMemberAt?: string | null;
+}
+
 export interface SystemStats {
   totalUsers: number;
+  totalOrganizations?: number;
   totalCampaigns: number;
   totalPredictions: number;
   cache: CacheStats;
   mlEngineStatus: string;
   bestModel: string;
+  organizations?: OrganizationSummary[];
 }
 
 export interface SystemStatsData {

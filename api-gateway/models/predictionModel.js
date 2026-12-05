@@ -62,13 +62,16 @@ const savePrediction = async ({
     }
 };
 
-const getPredictionHistory = async ({ userId = null, dataSource = 'All', page = 1, limit = 20 } = {}) => {
+const getPredictionHistory = async ({ userId = null, company = null, dataSource = 'All', page = 1, limit = 20 } = {}) => {
     try {
         const offset = (page - 1) * limit;
         const whereClauses = [];
         const values = [];
 
-        if (userId) {
+        if (company && company.trim()) {
+            values.push(company.trim());
+            whereClauses.push(`user_id IN (SELECT id FROM users WHERE LOWER(TRIM(company)) = LOWER(TRIM($${values.length})))`);
+        } else if (userId) {
             values.push(userId);
             whereClauses.push(`user_id = $${values.length}`);
         }
@@ -139,11 +142,14 @@ const updateActualRoi = async (id, actualRoi) => {
     }
 };
 
-const getPredictionStats = async ({ userId = null, dataSource = 'All' } = {}) => {
+const getPredictionStats = async ({ userId = null, company = null, dataSource = 'All' } = {}) => {
     try {
         const whereClauses = [];
         const values = [];
-        if (userId) {
+        if (company && company.trim()) {
+            values.push(company.trim());
+            whereClauses.push(`user_id IN (SELECT id FROM users WHERE LOWER(TRIM(company)) = LOWER(TRIM($${values.length})))`);
+        } else if (userId) {
             values.push(userId);
             whereClauses.push(`user_id = $${values.length}`);
         }

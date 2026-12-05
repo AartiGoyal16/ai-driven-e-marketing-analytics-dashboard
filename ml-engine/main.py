@@ -35,6 +35,7 @@ class WhatIfRequest(BaseModel):
     platform: str = "Google"
     status: str = "active"
     base_budget: float = Field(default=5000.0, gt=0)
+    max_budget: Optional[float] = Field(default=None, gt=0, le=100000)
     campaign_duration: Optional[int] = 30
     campaign_objective: Optional[str] = "conversions"
 
@@ -447,8 +448,16 @@ def simulate_what_if(req: WhatIfRequest):
     diminishing returns and identify the optimal investment point.
     """
     default_tiers = [500.0, 1000.0, 2500.0, 5000.0, 7500.0, 10000.0, 15000.0, 25000.0, 50000.0]
+    extended_tiers = default_tiers + [75000.0, 100000.0]
     base_b = round(float(req.base_budget), 2)
-    budget_tiers = sorted(set(default_tiers + [base_b]))
+    if req.max_budget is not None:
+        cap = round(min(100000.0, max(100.0, float(req.max_budget))), 2)
+        tiers = [t for t in extended_tiers if t <= cap] + [cap]
+        if base_b <= cap:
+            tiers.append(base_b)
+        budget_tiers = sorted(set(tiers))
+    else:
+        budget_tiers = sorted(set(default_tiers + [base_b]))
     scenarios = []
     
     for b in budget_tiers:

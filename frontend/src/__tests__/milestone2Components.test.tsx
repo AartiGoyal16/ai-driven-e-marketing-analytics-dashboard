@@ -5,12 +5,15 @@ import WhatIfSimulator from '@/components/WhatIfSimulator';
 import RecommendationCard from '@/components/RecommendationCard';
 import PredictionHistoryTracker from '@/components/PredictionHistoryTracker';
 import CampaignDrillDown from '@/components/CampaignDrillDown';
+import AdminPanel from '@/components/AdminPanel';
 import {
   GET_WHAT_IF_ANALYSIS,
   GET_RECOMMENDATION,
   GET_PREDICTION_HISTORY,
   GET_PREDICTION_STATS,
   GET_DAILY_METRICS,
+  GET_ALL_USERS,
+  GET_SYSTEM_STATS,
 } from '@/graphql/campaignMutations';
 
 const { mockUseQuery, mockUseMutation } = vi.hoisted(() => ({
@@ -63,12 +66,40 @@ describe('Milestone 2 Dashboard Components', () => {
 
     fireEvent.change(screen.getByLabelText('Simulator Objective'), { target: { value: 'lead_generation' } });
     fireEvent.change(screen.getByLabelText('Simulator Status'), { target: { value: 'paused' } });
+    fireEvent.click(screen.getByRole('button', { name: '$10,000' }));
     expect(mockUseQuery).toHaveBeenLastCalledWith(
       GET_WHAT_IF_ANALYSIS,
       expect.objectContaining({
         variables: expect.objectContaining({
+          baseBudget: 10000,
           campaignObjective: 'lead_generation',
           status: 'paused',
+        }),
+      })
+    );
+
+    // Custom Slider Max ($100,000) via Set button + Exact arbitrary budget (1125) without Set button
+    fireEvent.change(screen.getByLabelText('Slider Max Budget'), { target: { value: '100000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set' }));
+    expect(screen.getByRole('button', { name: '$100,000' })).toBeDefined();
+    expect(mockUseQuery).toHaveBeenLastCalledWith(
+      GET_WHAT_IF_ANALYSIS,
+      expect.objectContaining({
+        variables: expect.objectContaining({
+          maxBudget: 100000,
+        }),
+      })
+    );
+
+    const exactInput = screen.getByLabelText('Exact Proposed Budget');
+    fireEvent.change(exactInput, { target: { value: '1125' } });
+    fireEvent.blur(exactInput);
+    expect(mockUseQuery).toHaveBeenLastCalledWith(
+      GET_WHAT_IF_ANALYSIS,
+      expect.objectContaining({
+        variables: expect.objectContaining({
+          baseBudget: 1125,
+          maxBudget: 100000,
         }),
       })
     );
@@ -353,5 +384,127 @@ describe('Milestone 2 Dashboard Components', () => {
 
     render(<PredictionHistoryTracker />);
     expect(screen.getByText('0.00x')).toBeDefined();
+  });
+
+  it('AdminPanel renders Platform Super Admin view (Org Admins edit/delete only, no role dropdown) and Org Admin view (company marketing + role dropdown)', () => {
+    const mutateMock = vi.fn();
+    mockUseMutation.mockReturnValue([mutateMock, { loading: false }]);
+
+    mockUseQuery.mockImplementation((doc) => {
+      if (doc === GET_SYSTEM_STATS) {
+        return {
+          loading: false,
+          refetch: vi.fn(),
+          data: {
+            getSystemStats: {
+              totalUsers: 2,
+              totalOrganizations: 2,
+              totalCampaigns: 8,
+              totalPredictions: 5,
+              mlEngineStatus: 'Online',
+              bestModel: 'Gradient Boosting',
+              cache: { isConnected: true, totalKeys: 12, hits: 10, misses: 2, writes: 4, hitRate: '83.3%' },
+              organizations: [
+                {
+                  organization: 'Pixelvyne.AI',
+                  totalUsers: 2,
+                  adminCount: 1,
+                  marketingHeadCount: 0,
+                  analystCount: 1,
+                  viewerCount: 0,
+                },
+                {
+                  organization: 'Acme Growth',
+                  totalUsers: 1,
+                  adminCount: 1,
+                  marketingHeadCount: 0,
+                  analystCount: 0,
+                  viewerCount: 0,
+                },
+              ],
+            },
+          },
+        };
+      }
+      if (doc === GET_ALL_USERS) {
+        return {
+          loading: false,
+          refetch: vi.fn(),
+          data: {
+            getAllUsers: [
+              {
+                id: '2',
+                name: 'Aarti Goyal',
+                email: 'aartigoyal1122006@gmail.com',
+                role: 'org_admin',
+                jobTitle: 'Founder & Growth',
+                company: 'Pixelvyne.AI',
+                created_at: '2026-08-29T00:00:00Z',
+              },
+              {
+                id: '9',
+                name: 'Priya Sharma',
+                email: 'priya@pixelvyne.ai',
+                role: 'analyst',
+                jobTitle: 'Performance Analyst',
+                company: 'Pixelvyne.AI',
+                created_at: '2026-12-04T00:00:00Z',
+              },
+            ],
+          },
+        };
+      }
+      return { loading: false, refetch: vi.fn(), data: undefined };
+    });
+
+    // 1. Platform Super Admin sees Organization Admins directory, Edit/Delete, NO role assignment dropdown, NO Add Employee button
+    const { unmount } = render(
+      <AdminPanel currentUserId="5" currentUserRole="super_admin" currentUserCompany="MarketPulse AI" />
+    );
+    expect(screen.getByText('Platform Super Admin Console')).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Registered Organizations' })).toBeDefined();
+    expect(screen.queryByLabelText('Assign role for priya@pixelvyne.ai')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Add Employee/i })).toBeNull();
+    expect(screen.getByLabelText('Edit info for aartigoyal1122006@gmail.com')).toBeDefined();
+    expect(screen.getByLabelText('Delete user aartigoyal1122006@gmail.com')).toBeDefined();
+    unmount();
+
+    // 2. Organization Admin sees company marketing overview + employee role dropdown + Add Employee creation flow
+    render(
+      <AdminPanel
+        currentUserId="2"
+        currentUserRole="org_admin"
+        currentUserCompany="Pixelvyne.AI"
+        campaigns={[
+          { id: '1', name: 'Pixel Search Q4', platform: 'Google', budget: 12000, status: 'active', organization: 'Pixelvyne.AI' },
+        ]}
+        predictionStats={{ totalPredictions: 4, avgPredictedRoi: 2.1, avgActualRoi: 1.95, completedComparisons: 2 }}
+      />
+    );
+    expect(screen.getByText('Pixelvyne.AI — Organization Admin Console')).toBeDefined();
+    expect(screen.getByText('Pixel Search Q4')).toBeDefined();
+    const roleSelect = screen.getByLabelText('Assign role for priya@pixelvyne.ai') as HTMLSelectElement;
+    fireEvent.change(roleSelect, { target: { value: 'marketing_head' } });
+    expect(mutateMock).toHaveBeenCalledWith({
+      variables: { id: '9', role: 'marketing_head' },
+    });
+
+    // Open Add Employee modal and submit new employee
+    fireEvent.click(screen.getByRole('button', { name: /Add Employee/i }));
+    fireEvent.change(screen.getByLabelText('Employee Full Name'), { target: { value: 'Rohan Mehta' } });
+    fireEvent.change(screen.getByLabelText('Employee Job Title'), { target: { value: 'Paid Social Lead' } });
+    fireEvent.change(screen.getByLabelText('New Employee Role'), { target: { value: 'marketing_head' } });
+    fireEvent.change(screen.getByLabelText('Employee Email Address'), { target: { value: 'rohan@pixelvyne.ai' } });
+    fireEvent.change(screen.getByLabelText('Employee Initial Password'), { target: { value: 'RohanPass1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Employee/i }));
+    expect(mutateMock).toHaveBeenLastCalledWith({
+      variables: {
+        name: 'Rohan Mehta',
+        jobTitle: 'Paid Social Lead',
+        email: 'rohan@pixelvyne.ai',
+        password: 'RohanPass1',
+        role: 'marketing_head',
+      },
+    });
   });
 });

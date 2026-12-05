@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { User } from '@/types/graphql';
 import { AVATAR_ACCENTS, getInitials, UserProfileDetails } from '@/lib/userProfile';
+import { getRoleMeta, isAdminRole } from '@/lib/roles';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -37,7 +38,8 @@ export default function ProfileModal({
 
   const accent = AVATAR_ACCENTS[profile.avatarAccent] || AVATAR_ACCENTS.blue;
   const initials = getInitials(profile.displayName, user.email);
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminRole(user.role);
+  const roleMeta = getRoleMeta(user.role);
   const joinedDate = user.created_at
     ? new Date(Number(user.created_at) || user.created_at).toLocaleDateString('en-US', {
         year: 'numeric',
@@ -76,14 +78,10 @@ export default function ProfileModal({
               {initials}
             </div>
             <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
-                isAdmin
-                  ? 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/30'
-                  : 'bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${roleMeta.badgeClass}`}
             >
               {isAdmin ? <ShieldCheck className="w-3.5 h-3.5" /> : <UserIcon className="w-3.5 h-3.5" />}
-              {isAdmin ? 'Administrator' : 'Standard User'}
+              {isAdmin ? 'Administrator' : roleMeta.label}
             </span>
           </div>
 

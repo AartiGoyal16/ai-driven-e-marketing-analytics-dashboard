@@ -3,12 +3,15 @@
 import React from 'react';
 import { Download, FileJson, FileSpreadsheet, Printer, X } from 'lucide-react';
 import { Campaign, DailyMetric } from '@/types/graphql';
+import { formatUsd, summarizeReturnMetrics } from '@/lib/formatters';
 
 interface ExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   campaigns: Campaign[];
   metrics: DailyMetric[];
+  filterSummary?: string;
+  metricsLoading?: boolean;
 }
 
 function escapeHtml(value: unknown): string {
@@ -20,25 +23,68 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
-function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[]): string {
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[], filterSummary?: string): string {
   const generatedAt = new Date().toLocaleString('en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
 
-  const totalBudget = campaigns.reduce((sum, c) => sum + Number(c.budget || 0), 0);
+  const budgetRows = campaigns.filter((c) => c.budget !== null && c.budget !== undefined);
+  const totalBudget = budgetRows.reduce((sum, c) => sum + Number(c.budget || 0), 0);
   const activeCount = campaigns.filter((c) => c.status?.toLowerCase() === 'active').length;
 
-  const totalSpend = metrics.reduce((sum, m) => sum + Number(m.spend || 0), 0);
-  const totalImpressions = metrics.reduce((sum, m) => sum + Number(m.impressions || 0), 0);
-  const totalClicks = metrics.reduce((sum, m) => sum + Number(m.clicks || 0), 0);
-  const totalConversions = metrics.reduce((sum, m) => sum + Number(m.conversions || 0), 0);
-  const avgCtr = totalImpressions > 0 ? ((totalClicks / totalImpressions) * 100).toFixed(2) : '0.00';
-  const avgCpc = totalClicks > 0 ? (totalSpend / totalClicks).toFixed(2) : '0.00';
+  const summary = summarizeReturnMetrics(metrics);
+  const {
+    totalSpend,
+    totalRevenue,
+    ctr: aggCtr,
+    cpc: aggCpc,
+    conversionRate: aggConvRate,
+    cpa: aggCpa,
+    revenueRowCount,
+    metricRowCount,
+    revenueCoverage,
+    roas,
+    roiPct,
+    statusReason,
+  } = summary;
+
+  const avgCtr = aggCtr !== null ? `${aggCtr.toFixed(2)}%` : 'Unavailable';
+  const avgCpc = aggCpc !== null ? formatUsd(aggCpc) : 'Unavailable';
+  const convRate = aggConvRate !== null ? `${aggConvRate.toFixed(2)}%` : 'Unavailable';
+  const cpa = aggCpa !== null ? formatUsd(aggCpa) : 'Unavailable';
+
+  const roasText =
+    revenueCoverage === 'complete' && roas !== null
+      ? `${roas.toFixed(2)}x`
+      : statusReason === 'partial_revenue'
+      ? `Unavailable (Partial ${revenueRowCount}/${metricRowCount})`
+      : statusReason === 'zero_spend'
+      ? 'Unavailable (Zero Spend)'
+      : 'Unavailable';
+
+  const roiText =
+    revenueCoverage === 'complete' && roiPct !== null
+      ? `${roiPct.toFixed(2)}%`
+      : statusReason === 'partial_revenue'
+      ? `Incomplete Revenue (${revenueRowCount}/${metricRowCount} rows: ${formatUsd(totalRevenue)})`
+      : statusReason === 'zero_spend'
+      ? 'Unavailable (Zero Spend)'
+      : statusReason === 'reported_roi_unaggregated'
+      ? 'Unavailable (Unaggregated Source ROI Only)'
+      : 'Unavailable (No Revenue)';
 
   const campaignRows =
     campaigns.length === 0
-      ? `<tr><td colspan="6" class="empty">No campaigns recorded.</td></tr>`
+      ? `<tr><td colspan="7" class="empty">No campaigns match the active filters.</td></tr>`
       : campaigns
           .map((c) => {
             const created = c.created_at
@@ -50,7 +96,10 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
                 <td class="mono">#${escapeHtml(c.id)}</td>
                 <td class="bold">${escapeHtml(c.name)}</td>
                 <td>${escapeHtml(c.platform)}</td>
-                <td class="mono right">$${Number(c.budget || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                <td>${escapeHtml(c.dataSource || 'historical_demo')}</td>
+                <td class="mono right">${
+                  c.budget !== null && c.budget !== undefined ? formatUsd(c.budget) : 'Unavailable'
+                }</td>
                 <td><span class="badge badge-${escapeHtml(status)}">${escapeHtml(c.status)}</span></td>
                 <td>${escapeHtml(created)}</td>
               </tr>
@@ -64,23 +113,28 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
 
   const metricRows =
     sortedMetrics.length === 0
-      ? `<tr><td colspan="7" class="empty">No daily telemetry records available for the current filter.</td></tr>`
+      ? `<tr><td colspan="8" class="empty">No daily telemetry records available for the selected filter.</td></tr>`
       : sortedMetrics
           .map((m) => {
+            const hasImp = m.impressions !== null && m.impressions !== undefined && Number(m.impressions) > 0;
+            const hasClicks = m.clicks !== null && m.clicks !== undefined;
             const imp = Number(m.impressions || 0);
             const clicks = Number(m.clicks || 0);
             const spend = Number(m.spend || 0);
             const conv = Number(m.conversions || 0);
-            const rowCtr = imp > 0 ? ((clicks / imp) * 100).toFixed(2) : '0.00';
+            const rowCtr = hasImp && hasClicks ? `${((clicks / imp) * 100).toFixed(2)}%` : 'Unavailable';
+            const revText =
+              m.revenue !== null && m.revenue !== undefined ? formatUsd(m.revenue) : '—';
             return `
               <tr>
                 <td class="mono">${escapeHtml(m.date)}</td>
                 <td class="mono">#${escapeHtml(m.campaign_id)}</td>
-                <td class="mono right">${imp.toLocaleString('en-US')}</td>
-                <td class="mono right">${clicks.toLocaleString('en-US')}</td>
-                <td class="mono right">$${spend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                <td class="mono right">${conv.toLocaleString('en-US')}</td>
-                <td class="mono right">${rowCtr}%</td>
+                <td class="mono right">${m.impressions !== null && m.impressions !== undefined ? imp.toLocaleString('en-US') : 'Unavailable'}</td>
+                <td class="mono right">${m.clicks !== null && m.clicks !== undefined ? clicks.toLocaleString('en-US') : 'Unavailable'}</td>
+                <td class="mono right">${formatUsd(spend)}</td>
+                <td class="mono right">${m.conversions !== null && m.conversions !== undefined ? conv.toLocaleString('en-US') : 'Unavailable'}</td>
+                <td class="mono right">${rowCtr}</td>
+                <td class="mono right">${revText}</td>
               </tr>
             `;
           })
@@ -136,7 +190,7 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
       margin: 0;
     }
     .kpi-value {
-      font-size: 17px;
+      font-size: 16px;
       font-weight: 800;
       color: #0f172a;
       margin: 4px 0 2px;
@@ -202,7 +256,7 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
   <div class="header">
     <div>
       <h1 class="brand">MarketPulse AI — Analytics Report</h1>
-      <p class="subtitle">Campaign Portfolio & Performance Telemetry Summary</p>
+      <p class="subtitle">Campaign Portfolio & Performance Telemetry Summary${filterSummary ? ` (${escapeHtml(filterSummary)})` : ''}</p>
     </div>
     <div class="meta">
       <div>Generated: ${escapeHtml(generatedAt)}</div>
@@ -217,19 +271,19 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
       <p class="kpi-sub">${activeCount} currently active</p>
     </div>
     <div class="kpi-card">
-      <p class="kpi-label">Allocated Budget</p>
-      <p class="kpi-value">$${totalBudget.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-      <p class="kpi-sub">Across all platforms</p>
+      <p class="kpi-label">${budgetRows.length > 0 ? 'Allocated Budget' : 'Budget Status'}</p>
+      <p class="kpi-value">${budgetRows.length > 0 ? formatUsd(totalBudget) : 'Unavailable'}</p>
+      <p class="kpi-sub">Spend: ${formatUsd(totalSpend)}</p>
     </div>
     <div class="kpi-card">
-      <p class="kpi-label">Total Ad Spend</p>
-      <p class="kpi-value">$${totalSpend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-      <p class="kpi-sub">Avg CPC: $${avgCpc}</p>
+      <p class="kpi-label">CTR / CPC / CPA</p>
+      <p class="kpi-value">${avgCtr} / ${avgCpc}</p>
+      <p class="kpi-sub">Conv Rate: ${convRate} • CPA: ${cpa}</p>
     </div>
     <div class="kpi-card">
-      <p class="kpi-label">Clicks & Conversions</p>
-      <p class="kpi-value">${totalClicks.toLocaleString('en-US')} / ${totalConversions.toLocaleString('en-US')}</p>
-      <p class="kpi-sub">Avg CTR: ${avgCtr}%</p>
+      <p class="kpi-label">ROAS / ROI</p>
+      <p class="kpi-value">${roasText}</p>
+      <p class="kpi-sub">ROI: ${roiText}</p>
     </div>
   </div>
 
@@ -240,6 +294,7 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
         <th>ID</th>
         <th>Campaign Name</th>
         <th>Platform</th>
+        <th>Source</th>
         <th class="right">Budget ($ USD)</th>
         <th>Status</th>
         <th>Created Date</th>
@@ -261,6 +316,7 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
         <th class="right">Spend ($ USD)</th>
         <th class="right">Conversions</th>
         <th class="right">CTR</th>
+        <th class="right">Revenue</th>
       </tr>
     </thead>
     <tbody>
@@ -276,39 +332,130 @@ function buildPrintableReportHtml(campaigns: Campaign[], metrics: DailyMetric[])
 </html>`;
 }
 
-export default function ExportModal({ isOpen, onClose, campaigns, metrics }: ExportModalProps) {
+export default function ExportModal({
+  isOpen,
+  onClose,
+  campaigns,
+  metrics,
+  filterSummary,
+  metricsLoading = false,
+}: ExportModalProps) {
   if (!isOpen) return null;
 
-  const downloadCSV = () => {
-    const headers = ['Campaign ID', 'Name', 'Platform', 'Budget', 'Status', 'Created Date'];
-    const rows = campaigns.map((c) => [
-      c.id,
-      `"${(c.name || '').replace(/"/g, '""')}"`,
-      c.platform,
-      c.budget,
-      c.status,
-      c.created_at || 'N/A',
-    ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+  const isEmptyExport = campaigns.length === 0 && metrics.length === 0;
+  const isEmptyMetricsOnly = campaigns.length > 0 && metrics.length === 0 && !metricsLoading;
+  const exportReturnSummary = summarizeReturnMetrics(metrics);
+  const hasPartialRevenue = !metricsLoading && exportReturnSummary.revenueCoverage === 'partial';
+
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `marketing_campaigns_report_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadCSV = () => {
+    const headers = [
+      'Campaign ID',
+      'Name',
+      'Platform',
+      'Source',
+      'Budget (USD)',
+      'Spend (USD)',
+      'Status',
+      'Created Date',
+      'Campaign Type',
+      'Country',
+      'Industry',
+      'Record Grouping',
+      'External Campaign ID',
+    ];
+    const rows = campaigns.map((c) => [
+      escapeCsvCell(c.id),
+      escapeCsvCell(c.name || ''),
+      escapeCsvCell(c.platform),
+      escapeCsvCell(c.dataSource || 'historical_demo'),
+      escapeCsvCell(c.budget !== null && c.budget !== undefined ? Number(c.budget).toFixed(2) : 'Unavailable'),
+      escapeCsvCell(c.spend !== null && c.spend !== undefined ? Number(c.spend).toFixed(2) : '—'),
+      escapeCsvCell(c.status),
+      escapeCsvCell(c.created_at || 'N/A'),
+      escapeCsvCell(c.campaignType || ''),
+      escapeCsvCell(c.country || ''),
+      escapeCsvCell(c.industry || ''),
+      escapeCsvCell(c.isAggregate ? 'Aggregate' : 'Campaign'),
+      escapeCsvCell(c.externalCampaignId || ''),
+    ]);
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `marketing_campaigns_report_${new Date().toISOString().slice(0, 10)}.csv`);
+  };
+
+  const downloadMetricsCSV = () => {
+    const headers = [
+      'Date',
+      'Campaign ID',
+      'Platform',
+      'Impressions',
+      'Clicks',
+      'Spend (USD)',
+      'Conversions',
+      'Revenue (USD)',
+      'Source',
+      'Campaign Type',
+      'Country',
+      'Industry',
+      'ROAS (x)',
+      'Reported ROI (Source)',
+    ];
+    const rows = metrics.map((m) => [
+      escapeCsvCell(m.date),
+      escapeCsvCell(m.campaign_id),
+      escapeCsvCell(m.platform || ''),
+      escapeCsvCell(m.impressions ?? 0),
+      escapeCsvCell(m.clicks ?? 0),
+      escapeCsvCell(Number(m.spend || 0).toFixed(2)),
+      escapeCsvCell(m.conversions ?? 0),
+      escapeCsvCell(m.revenue !== null && m.revenue !== undefined ? Number(m.revenue).toFixed(2) : 'Unavailable'),
+      escapeCsvCell(m.dataSource || 'historical_demo'),
+      escapeCsvCell(m.campaignType || ''),
+      escapeCsvCell(m.country || ''),
+      escapeCsvCell(m.industry || ''),
+      escapeCsvCell(m.roas !== null && m.roas !== undefined ? Number(m.roas).toFixed(4) : 'Unavailable'),
+      escapeCsvCell(m.reportedRoi !== null && m.reportedRoi !== undefined ? m.reportedRoi : 'Unavailable'),
+    ]);
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `marketing_telemetry_report_${new Date().toISOString().slice(0, 10)}.csv`);
   };
 
   const downloadJSON = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify({ campaigns, metrics }, null, 2));
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      filterSummary: filterSummary || 'Active View',
+      totals: {
+        campaignCount: campaigns.length,
+        metricCount: metrics.length,
+      },
+      campaigns,
+      metrics,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const dlAnchorElem = document.createElement('a');
-    dlAnchorElem.setAttribute('href', dataStr);
+    dlAnchorElem.setAttribute('href', url);
     dlAnchorElem.setAttribute('download', `marketing_analytics_data_${new Date().toISOString().slice(0, 10)}.json`);
+    document.body.appendChild(dlAnchorElem);
     dlAnchorElem.click();
+    document.body.removeChild(dlAnchorElem);
+    URL.revokeObjectURL(url);
   };
 
   const handlePrintPDF = () => {
-    const html = buildPrintableReportHtml(campaigns, metrics);
+    const html = buildPrintableReportHtml(campaigns, metrics, filterSummary);
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
     iframe.style.position = 'fixed';
@@ -377,9 +524,30 @@ export default function ExportModal({ isOpen, onClose, campaigns, metrics }: Exp
           </button>
         </div>
 
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Export your campaign database, performance metrics, and prediction forecasts into industry-standard reporting formats.
-        </p>
+        <div className="space-y-1.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Exports reflect your active filters ({campaigns.length} campaigns,{' '}
+            {metricsLoading ? 'loading metric records...' : `${metrics.length} metric records`}).
+          </p>
+          {filterSummary && (
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 font-mono break-words">{filterSummary}</p>
+          )}
+          {isEmptyExport && !metricsLoading && (
+            <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-500/30 rounded-lg px-3 py-2">
+              No records match the current filters—exported files will contain headers/empty arrays only.
+            </p>
+          )}
+          {isEmptyMetricsOnly && (
+            <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-500/30 rounded-lg px-3 py-2">
+              No daily performance metric records match the selected date range—JSON and PDF reports will include campaigns only.
+            </p>
+          )}
+          {hasPartialRevenue && (
+            <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-500/30 rounded-lg px-3 py-2">
+              Incomplete revenue coverage ({exportReturnSummary.revenueRowCount}/{exportReturnSummary.metricRowCount} rows: {formatUsd(exportReturnSummary.totalRevenue)})—missing revenue rows are not treated as $0, so aggregate ROAS and ROI (%) remain unavailable.
+            </p>
+          )}
+        </div>
 
         <div className="space-y-3">
           <button
@@ -394,11 +562,31 @@ export default function ExportModal({ isOpen, onClose, campaigns, metrics }: Exp
                   Export as CSV (.csv)
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Comma-separated campaign records for Excel & Sheets
+                  Comma-separated campaign records ({campaigns.length}) for Excel & Sheets
                 </p>
               </div>
             </div>
             <span className="text-xs text-blue-600 dark:text-blue-400">Download →</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={metrics.length === 0 || metricsLoading}
+            onClick={downloadMetricsCSV}
+            className="w-full flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800/80 disabled:opacity-50 border border-slate-200 dark:border-slate-800 rounded-xl text-left transition group"
+          >
+            <div className="flex items-center gap-3">
+              <FileSpreadsheet className="w-5 h-5 text-cyan-500 shrink-0" />
+              <div>
+                <p className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition">
+                  Download Telemetry CSV (.csv)
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Daily metric observations matching active range ({metrics.length} rows)
+                </p>
+              </div>
+            </div>
+            <span className="text-xs text-cyan-600 dark:text-cyan-400">Download →</span>
           </button>
 
           <button

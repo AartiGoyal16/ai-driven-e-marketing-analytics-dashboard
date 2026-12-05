@@ -29,6 +29,10 @@ redisClient.on('connect', () => {
     isRedisConnected = true;
 });
 
+redisClient.on('end', () => {
+    isRedisConnected = false;
+});
+
 const connectRedis = async () => {
     try {
         await redisClient.connect();
@@ -41,13 +45,13 @@ const connectRedis = async () => {
 };
 
 const safeGet = async (key) => {
-    if (!isRedisConnected) {
+    if (!isRedisConnected || !redisClient.isOpen) {
         stats.misses++;
         return null;
     }
     try {
         const val = await redisClient.get(key);
-        if (val) {
+        if (val !== null && val !== undefined) {
             stats.hits++;
         } else {
             stats.misses++;
@@ -60,40 +64,70 @@ const safeGet = async (key) => {
 };
 
 const safeSet = async (key, seconds, value) => {
-    if (!isRedisConnected) return;
+    if (!isRedisConnected || !redisClient.isOpen) return false;
     try {
-        await redisClient.setEx(key, seconds, value);
+        const ttl = Math.max(1, parseInt(seconds, 10) || 60);
+        await redisClient.setEx(key, ttl, value);
         stats.writes++;
+        return true;
     } catch (err) {
         console.warn('Redis safeSet failed:', err.message);
+        return false;
     }
 };
 
+/**
+ * Non-blocking key scanning using SCAN (never uses blocking KEYS command).
+ */
+const scanKeys = async (pattern, count = 100) => {
+    if (!isRedisConnected || !redisClient.isOpen) return [];
+    const collected = [];
+    for await (const batchOrKey of redisClient.scanIterator({ MATCH: pattern, COUNT: count })) {
+        if (Array.isArray(batchOrKey)) {
+            collected.push(...batchOrKey);
+        } else if (batchOrKey) {
+            collected.push(batchOrKey);
+        }
+    }
+    return collected;
+};
+
 const invalidatePattern = async (pattern) => {
-    if (!isRedisConnected) return;
+    if (!isRedisConnected || !redisClient.isOpen) return 0;
     try {
-        const keys = await redisClient.keys(pattern);
-        if (keys && keys.length > 0) {
-            await redisClient.del(keys);
+        const keys = await scanKeys(pattern);
+        if (keys.length > 0) {
+            // Delete in batches to avoid oversized command frames
+            for (let i = 0; i < keys.length; i += 200) {
+                await redisClient.del(keys.slice(i, i + 200));
+            }
             console.log(`Invalidated ${keys.length} Redis cache keys matching '${pattern}'`);
         }
+        return keys.length;
     } catch (err) {
         console.warn('Redis invalidatePattern error:', err.message);
+        return 0;
     }
 };
 
 const getCacheStats = async () => {
     let totalKeys = 0;
-    if (isRedisConnected) {
+    if (isRedisConnected && redisClient.isOpen) {
         try {
-            const keys = await redisClient.keys('*');
-            totalKeys = keys.length;
-        } catch (e) {}
+            totalKeys = await redisClient.dbSize();
+        } catch (e) {
+            try {
+                const scanned = await scanKeys('*');
+                totalKeys = scanned.length;
+            } catch {
+                totalKeys = 0;
+            }
+        }
     }
     const totalRequests = stats.hits + stats.misses;
     const hitRate = totalRequests > 0 ? ((stats.hits / totalRequests) * 100).toFixed(1) + '%' : '0.0%';
     return {
-        isConnected: isRedisConnected,
+        isConnected: isRedisConnected && redisClient.isOpen,
         totalKeys,
         hits: stats.hits,
         misses: stats.misses,
@@ -102,11 +136,19 @@ const getCacheStats = async () => {
     };
 };
 
+const resetCacheStatsForTests = () => {
+    stats.hits = 0;
+    stats.misses = 0;
+    stats.writes = 0;
+};
+
 module.exports = {
     redisClient,
     connectRedis,
     safeGet,
     safeSet,
+    scanKeys,
     invalidatePattern,
-    getCacheStats
+    getCacheStats,
+    resetCacheStatsForTests,
 };

@@ -109,6 +109,17 @@ const getPredictionHistory = async ({ userId = null, dataSource = 'All', page = 
     }
 };
 
+const getPredictionById = async (id) => {
+    try {
+        const result = await pool.query('SELECT * FROM prediction_history WHERE id = $1', [id]);
+        if (result.rows.length === 0) return null;
+        return mapPredictionRow(result.rows[0]);
+    } catch (error) {
+        console.error('Error fetching prediction by ID:', error);
+        throw new Error('Failed to fetch prediction record.');
+    }
+};
+
 const updateActualRoi = async (id, actualRoi) => {
     try {
         const query = `
@@ -128,17 +139,30 @@ const updateActualRoi = async (id, actualRoi) => {
     }
 };
 
-const getPredictionStats = async () => {
+const getPredictionStats = async ({ userId = null, dataSource = 'All' } = {}) => {
     try {
+        const whereClauses = [];
+        const values = [];
+        if (userId) {
+            values.push(userId);
+            whereClauses.push(`user_id = $${values.length}`);
+        }
+        if (dataSource && dataSource !== 'All') {
+            values.push(dataSource.trim().toLowerCase());
+            whereClauses.push(`LOWER(data_source) = $${values.length}`);
+        }
+        const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
         const query = `
             SELECT 
                 COUNT(*) as total_predictions,
                 COALESCE(ROUND(AVG(predicted_roi), 2), 0.00) as avg_predicted_roi,
                 COALESCE(ROUND(AVG(actual_roi) FILTER (WHERE actual_roi IS NOT NULL), 2), 0.00) as avg_actual_roi,
                 COUNT(*) FILTER (WHERE actual_roi IS NOT NULL) as completed_comparisons
-            FROM prediction_history;
+            FROM prediction_history
+            ${whereSql};
         `;
-        const result = await pool.query(query);
+        const result = await pool.query(query, values);
         const row = result.rows[0];
         return {
             totalPredictions: parseInt(row.total_predictions, 10),
@@ -159,6 +183,7 @@ const getPredictionStats = async () => {
 
 module.exports = {
     savePrediction,
+    getPredictionById,
     getPredictionHistory,
     updateActualRoi,
     getPredictionStats

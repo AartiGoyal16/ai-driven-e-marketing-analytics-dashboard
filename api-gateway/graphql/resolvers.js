@@ -27,11 +27,22 @@ const {
 const { issueResetCode, verifyResetCode } = require('../config/resetTokens');
 const { sendPasswordResetEmail } = require('../config/mailer');
 const {
+    KaggleSourceUnavailableError,
+    listRegisteredDatasets,
+    invalidateKaggleDatasetCache,
+    queryKaggleCampaigns,
+    queryKaggleDailyMetrics,
+    queryKagglePlatformComparison,
+    getKaggleDatasetStatus,
+} = require('../services/kaggleDataProvider');
+const {
     savePrediction,
+    getPredictionById,
     getPredictionHistory,
     updateActualRoi,
     getPredictionStats
 } = require('../models/predictionModel');
+const { normalizePlatform } = require('../services/csvIngestion');
 
 const setAuthCookie = (res, user) => {
     const token = jwt.sign(
@@ -66,6 +77,78 @@ const requireRole = (context, allowedRoles = ['admin']) => {
 };
 
 const ALLOWED_PLATFORMS = ['google', 'meta', 'facebook', 'instagram', 'linkedin', 'tiktok', 'twitter', 'x', 'youtube'];
+const VALID_AUDIENCES = ['general_consumers', 'ecommerce_shoppers', 'b2b_professionals', 'gen_z_tech', 'young_adults'];
+const VALID_OBJECTIVES = ['conversions', 'lead_generation', 'brand_awareness', 'traffic', 'engagement'];
+const VALID_GEOGRAPHIES = ['north_america', 'europe', 'asia_pacific', 'latin_america', 'global'];
+const VALID_SEASONALITIES = ['q1_regular', 'q2_spring', 'q3_summer', 'q4_holiday_peak'];
+
+const validatePredictionInputs = ({ campaign_duration, target_audience, campaign_objective, geography, seasonality }) => {
+    if (campaign_duration !== undefined) {
+        const dur = Number(campaign_duration);
+        if (!Number.isInteger(dur) || dur < 1 || dur > 365) {
+            throw new GraphQLError('Validation Error: Campaign duration must be an integer between 1 and 365 days.', {
+                extensions: { code: 'BAD_USER_INPUT' }
+            });
+        }
+    }
+    if (target_audience !== undefined && !VALID_AUDIENCES.includes(String(target_audience).trim().toLowerCase())) {
+        throw new GraphQLError(`Validation Error: Unsupported target audience '${target_audience}'.`, {
+            extensions: { code: 'BAD_USER_INPUT' }
+        });
+    }
+    if (campaign_objective !== undefined && !VALID_OBJECTIVES.includes(String(campaign_objective).trim().toLowerCase())) {
+        throw new GraphQLError(`Validation Error: Unsupported campaign objective '${campaign_objective}'.`, {
+            extensions: { code: 'BAD_USER_INPUT' }
+        });
+    }
+    if (geography !== undefined && !VALID_GEOGRAPHIES.includes(String(geography).trim().toLowerCase())) {
+        throw new GraphQLError(`Validation Error: Unsupported geography '${geography}'.`, {
+            extensions: { code: 'BAD_USER_INPUT' }
+        });
+    }
+    if (seasonality !== undefined && !VALID_SEASONALITIES.includes(String(seasonality).trim().toLowerCase())) {
+        throw new GraphQLError(`Validation Error: Unsupported seasonality '${seasonality}'.`, {
+            extensions: { code: 'BAD_USER_INPUT' }
+        });
+    }
+};
+
+const computeDynamicFallbackScore = ({ platform, budget, status = 'active', targetAudience = 'general_consumers', campaignObjective = 'conversions', geography = 'north_america', seasonality = 'q4_holiday_peak' }) => {
+    const p = platform.toLowerCase();
+    const benchmarks = {
+        google: { cpc: 1.80, cr: 0.075, roi: 1.60 },
+        meta: { cpc: 1.15, cr: 0.055, roi: 1.44 },
+        instagram: { cpc: 1.30, cr: 0.060, roi: 1.48 },
+        linkedin: { cpc: 3.80, cr: 0.090, roi: 1.36 },
+        tiktok: { cpc: 0.85, cr: 0.045, roi: 1.41 },
+        youtube: { cpc: 2.20, cr: 0.065, roi: 1.50 },
+    };
+    const b = benchmarks[p] || benchmarks.google;
+
+    let audMult = 1.0;
+    if (targetAudience === 'b2b_professionals' && p === 'linkedin') audMult = 1.28;
+    else if (targetAudience === 'gen_z_tech' && (p === 'tiktok' || p === 'instagram')) audMult = 1.24;
+    else if (targetAudience === 'young_adults' && (p === 'tiktok' || p === 'youtube')) audMult = 1.18;
+    else if (targetAudience === 'ecommerce_shoppers' && (p === 'google' || p === 'meta' || p === 'instagram')) audMult = 1.16;
+
+    let objMult = 1.0;
+    if (campaignObjective === 'lead_generation' && (p === 'linkedin' || p === 'google')) objMult = 1.15;
+    else if (campaignObjective === 'brand_awareness' && (p === 'youtube' || p === 'tiktok')) objMult = 1.16;
+    else if (campaignObjective === 'engagement' && (p === 'tiktok' || p === 'instagram')) objMult = 1.18;
+    else if (campaignObjective === 'conversions' && (p === 'google' || p === 'meta')) objMult = 1.10;
+    else if (campaignObjective === 'traffic' && (p === 'meta' || p === 'tiktok')) objMult = 1.10;
+
+    const seasonMult = seasonality === 'q4_holiday_peak' ? 1.15 : seasonality === 'q2_spring' ? 1.04 : seasonality === 'q3_summer' ? 0.98 : 0.94;
+    const geoMult = geography === 'north_america' ? 1.04 : geography === 'europe' ? 1.02 : geography === 'asia_pacific' ? 1.0 : 0.96;
+    const statusMult = status === 'paused' ? 0.85 : status === 'completed' ? 0.95 : 1.0;
+
+    const numBudget = Math.max(1, Number(budget));
+    const budgetScaling = 1.0 / (1.0 + 0.14 * Math.log10(Math.max(1, numBudget / 100.0)));
+    const estRoi = Math.round(Math.max(0.35, b.roi * audMult * objMult * seasonMult * geoMult * statusMult * budgetScaling) * 100) / 100;
+    const estClicks = Math.max(1, Math.round((numBudget / b.cpc) * budgetScaling * statusMult));
+    const estConv = Math.max(0, Math.round(estClicks * b.cr * objMult * audMult * statusMult));
+    return { estRoi, estClicks, estConv };
+};
 
 const validateCampaignInput = ({ name, platform, budget, status }) => {
     if (name !== undefined && (!name || name.trim().length === 0)) {
@@ -99,12 +182,34 @@ const validateCampaignInput = ({ name, platform, budget, status }) => {
     }
 };
 
+const mapKaggleError = (err) => {
+    if (err instanceof KaggleSourceUnavailableError) {
+        return new GraphQLError(err.message, {
+            extensions: {
+                code: err.code || 'KAGGLE_SOURCE_UNAVAILABLE',
+                ...(err.details || {}),
+            },
+        });
+    }
+    if (err && err.code === 'BAD_USER_INPUT') {
+        return new GraphQLError(err.message, { extensions: { code: 'BAD_USER_INPUT' } });
+    }
+    return err;
+};
+
 const resolvers = {
     DateTime: DateTimeResolver,
 
     Query: {
-        getAllCampaigns: async (_, { dataSource = 'All' } = {}, context) => {
+        getAllCampaigns: async (_, { dataSource = 'All', kaggleDatasetId } = {}, context) => {
             requireAuth(context);
+            if (kaggleDatasetId) {
+                try {
+                    return await queryKaggleCampaigns(kaggleDatasetId);
+                } catch (err) {
+                    throw mapKaggleError(err);
+                }
+            }
             return await getAllCampaigns(dataSource);
         },
 
@@ -118,14 +223,47 @@ const resolvers = {
             return await getCampaignById(id);
         },
 
-        getDailyMetrics: async (_, { campaignId, startDate, endDate, range, dataSource = 'All' }, context) => {
+        getDailyMetrics: async (_, { campaignId, startDate, endDate, range, dataSource = 'All', kaggleDatasetId }, context) => {
             requireAuth(context);
-            return await getDailyMetrics(campaignId, startDate, endDate, range, dataSource);
+            if (kaggleDatasetId) {
+                try {
+                    return await queryKaggleDailyMetrics(kaggleDatasetId, {
+                        campaignId,
+                        startDate,
+                        endDate,
+                        range,
+                    });
+                } catch (err) {
+                    throw mapKaggleError(err);
+                }
+            }
+            try {
+                return await getDailyMetrics(campaignId, startDate, endDate, range, dataSource);
+            } catch (err) {
+                if (err.code === 'BAD_USER_INPUT') {
+                    throw new GraphQLError(err.message, { extensions: { code: 'BAD_USER_INPUT' } });
+                }
+                throw err;
+            }
         },
 
-        getPlatformComparison: async (_, { range, dataSource = 'All' }, context) => {
+        getPlatformComparison: async (_, { range, startDate, endDate, dataSource = 'All', kaggleDatasetId }, context) => {
             requireAuth(context);
-            return await getPlatformComparison(range, dataSource);
+            if (kaggleDatasetId) {
+                try {
+                    return await queryKagglePlatformComparison(kaggleDatasetId, { range, startDate, endDate });
+                } catch (err) {
+                    throw mapKaggleError(err);
+                }
+            }
+            try {
+                return await getPlatformComparison(range, dataSource, startDate, endDate);
+            } catch (err) {
+                if (err.code === 'BAD_USER_INPUT') {
+                    throw new GraphQLError(err.message, { extensions: { code: 'BAD_USER_INPUT' } });
+                }
+                throw err;
+            }
         },
 
         me: async (_, __, context) => {
@@ -143,16 +281,29 @@ const resolvers = {
                 target_audience = 'general_consumers',
                 campaign_objective = 'conversions',
                 geography = 'north_america',
-                seasonality = 'q4_holiday_peak'
+                seasonality = 'q4_holiday_peak',
+                datasetId = 'default',
+                datasetVersion: requestedDatasetVersion
             } = args;
 
             validateCampaignInput({ platform, budget, status });
+            validatePredictionInputs({
+                campaign_duration,
+                target_audience,
+                campaign_objective,
+                geography,
+                seasonality
+            });
 
             const platformNorm = (platform || '').trim().toLowerCase();
             const statusNorm = (status || '').trim().toLowerCase();
+            const audienceNorm = String(target_audience).trim().toLowerCase();
+            const objectiveNorm = String(campaign_objective).trim().toLowerCase();
+            const geographyNorm = String(geography).trim().toLowerCase();
+            const seasonalityNorm = String(seasonality).trim().toLowerCase();
             const modelVersion = process.env.MODEL_VERSION || 'v2.0-synthetic';
-            const datasetVersion = process.env.DATASET_VERSION || 'v1-demo';
-            const cacheKey = `prediction:${modelVersion}:${datasetVersion}:${platformNorm}:${budget}:${statusNorm}:${campaign_duration}:${target_audience}:${campaign_objective}`;
+            const datasetVersion = requestedDatasetVersion || process.env.DATASET_VERSION || 'v1-demo';
+            const cacheKey = `prediction:${modelVersion}:${datasetId}:${datasetVersion}:${platformNorm}:${budget}:${statusNorm}:${campaign_duration}:${audienceNorm}:${objectiveNorm}:${geographyNorm}:${seasonalityNorm}`;
 
             try {
                 const cachedData = await safeGet(cacheKey);
@@ -174,10 +325,10 @@ const resolvers = {
                             budget: Number(budget),
                             status: statusNorm,
                             campaign_duration: Number(campaign_duration),
-                            target_audience,
-                            campaign_objective,
-                            geography,
-                            seasonality
+                            target_audience: audienceNorm,
+                            campaign_objective: objectiveNorm,
+                            geography: geographyNorm,
+                            seasonality: seasonalityNorm
                         }),
                         signal: AbortSignal.timeout(5000)
                     });
@@ -187,50 +338,73 @@ const resolvers = {
                     }
 
                     const rawData = await response.json();
+                    const rawRoi = rawData.predictedRoi ?? rawData.predicted_roi;
+                    const rawClicks = rawData.predictedClicks ?? rawData.predicted_clicks;
+                    const rawConv = rawData.predictedConversions ?? rawData.predicted_conversions;
+                    const rawConf = rawData.confidenceScore ?? rawData.confidence_score;
+                    const rawCi = rawData.confidenceInterval ?? rawData.confidence_interval;
+
+                    if (
+                        typeof rawRoi !== 'number' || !Number.isFinite(rawRoi) ||
+                        typeof rawClicks !== 'number' || !Number.isFinite(rawClicks) ||
+                        typeof rawConv !== 'number' || !Number.isFinite(rawConv) ||
+                        typeof rawConf !== 'number' || !Number.isFinite(rawConf) ||
+                        !rawCi || typeof rawCi.lower !== 'number' || typeof rawCi.upper !== 'number'
+                    ) {
+                        throw new Error('Malformed prediction payload from ML Engine (missing required numeric fields).');
+                    }
+
                     predictionData = {
                         status: rawData.status || 'success',
                         message: rawData.message || 'Forecast calculated successfully',
                         modelUsed: rawData.model_used || 'Gradient Boosting',
+                        isFallback: false,
                         modelVersion,
                         datasetVersion,
-                        predicted_roi: rawData.predicted_roi ?? rawData.predictedRoi ?? 1.50,
-                        predictedRoi: rawData.predicted_roi ?? rawData.predictedRoi ?? 1.50,
-                        predictedClicks: rawData.predictedClicks ?? rawData.predicted_clicks ?? Math.round(budget / 1.5),
-                        predictedConversions: rawData.predictedConversions ?? rawData.predicted_conversions ?? Math.round((budget / 1.5) * 0.06),
-                        confidenceScore: rawData.confidenceScore ?? rawData.confidence_score ?? 0.92,
-                        confidenceInterval: rawData.confidenceInterval || {
-                            lower: Math.max(0.2, (rawData.predicted_roi || 1.50) - 0.25),
-                            upper: (rawData.predicted_roi || 1.50) + 0.25
+                        predicted_roi: rawRoi,
+                        predictedRoi: rawRoi,
+                        predictedClicks: Math.round(rawClicks),
+                        predictedConversions: Math.round(rawConv),
+                        confidenceScore: rawConf,
+                        confidenceInterval: {
+                            lower: rawCi.lower,
+                            upper: rawCi.upper
                         }
                     };
                 } catch (mlErr) {
                     console.warn('ML Engine offline/timed out. Employing benchmark fallback heuristics:', mlErr.message);
-                    // Resilient heuristic fallback
-                    const baseRoi = platformNorm.includes('google') ? 1.65 : platformNorm.includes('meta') ? 1.45 : 1.40;
-                    const cpc = platformNorm.includes('linkedin') ? 3.8 : platformNorm.includes('google') ? 1.8 : 1.2;
-                    const estClicks = Math.round(budget / cpc);
-                    const estConv = Math.round(estClicks * 0.06);
+                    const { estRoi, estClicks, estConv } = computeDynamicFallbackScore({
+                        platform: platformNorm,
+                        budget: Number(budget),
+                        status: statusNorm,
+                        targetAudience: audienceNorm,
+                        campaignObjective: objectiveNorm,
+                        geography: geographyNorm,
+                        seasonality: seasonalityNorm
+                    });
 
                     predictionData = {
                         status: 'fallback',
-                        message: 'ML Service offline. Generated via platform baseline heuristic model.',
-                        modelUsed: 'Baseline Platform Benchmark Heuristic',
+                        message: `ML Service unavailable (${mlErr.message}). Showing clearly labelled fallback heuristic estimate—not an ML model prediction.`,
+                        modelUsed: 'Fallback Heuristic (ML Engine Unavailable)',
+                        isFallback: true,
                         modelVersion,
                         datasetVersion,
-                        predicted_roi: baseRoi,
-                        predictedRoi: baseRoi,
+                        predicted_roi: estRoi,
+                        predictedRoi: estRoi,
                         predictedClicks: estClicks,
                         predictedConversions: estConv,
-                        confidenceScore: 0.78,
+                        confidenceScore: 0.70,
                         confidenceInterval: {
-                            lower: baseRoi - 0.30,
-                            upper: baseRoi + 0.30
+                            lower: Math.max(0.20, Math.round((estRoi - 0.30) * 100) / 100),
+                            upper: Math.round((estRoi + 0.30) * 100) / 100
                         }
                     };
                 }
 
-                // Cache for 1 hour
-                await safeSet(cacheKey, 3600, JSON.stringify(predictionData));
+                // Only cache live ML predictions for 1h; cache fallback briefly (60s) so ML recovery takes effect quickly
+                const ttlSeconds = predictionData.isFallback ? 60 : 3600;
+                await safeSet(cacheKey, ttlSeconds, JSON.stringify(predictionData));
 
                 return predictionData;
             } catch (error) {
@@ -248,9 +422,10 @@ const resolvers = {
             return await getPredictionHistory({ userId, dataSource, page, limit });
         },
 
-        getPredictionStats: async (_, __, context) => {
+        getPredictionStats: async (_, { dataSource = 'All' } = {}, context) => {
             requireAuth(context);
-            return await getPredictionStats();
+            const userId = context.user.role === 'admin' ? null : context.user.userId;
+            return await getPredictionStats({ userId, dataSource });
         },
 
         getModelEvaluation: async (_, __, context) => {
@@ -311,6 +486,9 @@ const resolvers = {
 
         getWhatIfAnalysis: async (_, { platform, baseBudget = 5000, status = 'active', campaignObjective = 'conversions' }, context) => {
             requireAuth(context);
+            validateCampaignInput({ platform, budget: baseBudget, status });
+            validatePredictionInputs({ campaign_objective: campaignObjective });
+
             try {
                 const mlUrl = `${process.env.ML_ENGINE_URL || 'http://127.0.0.1:8000'}/what-if`;
                 const res = await fetch(mlUrl, {
@@ -325,30 +503,58 @@ const resolvers = {
                     signal: AbortSignal.timeout(5000)
                 });
                 if (res.ok) {
-                    return await res.json();
+                    const data = await res.json();
+                    if (Array.isArray(data.scenarios) && data.scenarios.length > 0) {
+                        return {
+                            status: 'success',
+                            isFallback: false,
+                            platform: data.platform || platform,
+                            optimal_budget: data.optimal_budget,
+                            optimal_roi: data.optimal_roi,
+                            scenarios: data.scenarios
+                        };
+                    }
                 }
             } catch (err) {
                 console.warn('What-If ML service query error:', err.message);
             }
 
-            // Fallback scenario generator
-            const tiers = [500, 1000, 2500, 5000, 7500, 10000, 15000, 25000, 50000];
-            return {
-                platform,
-                optimal_budget: 1000.0,
-                optimal_roi: 1.85,
-                scenarios: tiers.map(b => ({
+            // Input-aware fallback curve including baseBudget (never hardcoded $1,000)
+            const baseTiers = [500, 1000, 2500, 5000, 7500, 10000, 15000, 25000, 50000];
+            const cleanBase = Math.round(Number(baseBudget) * 100) / 100;
+            const tiers = Array.from(new Set([...baseTiers, cleanBase])).sort((a, b) => a - b);
+            const scenarios = tiers.map((b) => {
+                const { estRoi, estClicks, estConv } = computeDynamicFallbackScore({
+                    platform: platform.trim().toLowerCase(),
                     budget: b,
-                    predicted_roi: Math.max(1.10, Math.round((2.0 - 0.12 * Math.log10(b / 100)) * 100) / 100),
-                    predicted_clicks: Math.round(b / 1.5),
-                    predicted_conversions: Math.round((b / 1.5) * 0.06),
-                    marginal_efficiency: Math.round(((b / 1.5) * 0.06 / b) * 100) / 100
-                }))
+                    status: status.trim().toLowerCase(),
+                    campaignObjective: campaignObjective.trim().toLowerCase(),
+                });
+                return {
+                    budget: b,
+                    predicted_roi: estRoi,
+                    predicted_clicks: estClicks,
+                    predicted_conversions: estConv,
+                    marginal_efficiency: Math.round((estConv / (b + 1e-4)) * 10000) / 100
+                };
+            });
+            const optimal = scenarios.reduce((best, cur) => (cur.predicted_roi > best.predicted_roi ? cur : best), scenarios[0]);
+
+            return {
+                status: 'fallback',
+                isFallback: true,
+                platform,
+                optimal_budget: optimal.budget,
+                optimal_roi: optimal.predicted_roi,
+                scenarios
             };
         },
 
         getRecommendation: async (_, { budget, campaignObjective = 'conversions', targetAudience = 'general_consumers' }, context) => {
             requireAuth(context);
+            validateCampaignInput({ budget });
+            validatePredictionInputs({ campaign_objective: campaignObjective, target_audience: targetAudience });
+
             try {
                 const mlUrl = `${process.env.ML_ENGINE_URL || 'http://127.0.0.1:8000'}/recommend`;
                 const res = await fetch(mlUrl, {
@@ -363,29 +569,53 @@ const resolvers = {
                 });
                 if (res.ok) {
                     const data = await res.json();
-                    return {
-                        recommendedPlatform: data.recommended_platform,
-                        recommendedBudgetRange: data.recommended_budget_range,
-                        bestPredictedRoi: data.best_predicted_roi,
-                        comparativeAdvantage: data.comparative_advantage,
-                        platformRankings: data.platform_rankings
-                    };
+                    if (data.recommended_platform && Array.isArray(data.platform_rankings) && data.platform_rankings.length > 0) {
+                        return {
+                            status: 'success',
+                            isFallback: false,
+                            recommendedPlatform: data.recommended_platform,
+                            recommendedBudgetRange: data.recommended_budget_range,
+                            bestPredictedRoi: data.best_predicted_roi,
+                            comparativeAdvantage: data.comparative_advantage,
+                            platformRankings: data.platform_rankings
+                        };
+                    }
                 }
             } catch (err) {
                 console.warn('Recommendation ML service error:', err.message);
             }
 
+            // Dynamic input-aware multi-platform fallback (never hardcodes Google)
+            const platforms = ['Google', 'Meta', 'Instagram', 'LinkedIn', 'TikTok', 'YouTube'];
+            const rankings = platforms.map((plat) => {
+                const { estRoi, estClicks, estConv } = computeDynamicFallbackScore({
+                    platform: plat.toLowerCase(),
+                    budget: Number(budget),
+                    campaignObjective: campaignObjective.trim().toLowerCase(),
+                    targetAudience: targetAudience.trim().toLowerCase(),
+                });
+                return {
+                    platform: plat,
+                    predicted_roi: estRoi,
+                    predicted_clicks: estClicks,
+                    predicted_conversions: estConv
+                };
+            }).sort((a, b) => b.predicted_roi - a.predicted_roi);
+
+            const best = rankings[0];
+            const runnerUp = rankings[1] || best;
+            const deltaPct = Math.round((best.predicted_roi - runnerUp.predicted_roi) * 1000) / 10;
+            const lowerRec = Math.round(Math.max(500, Number(budget) * 0.8) / 100) * 100;
+            const upperRec = Math.round((Number(budget) * 1.35) / 100) * 100;
+
             return {
-                recommendedPlatform: 'Google',
-                recommendedBudgetRange: `$${Math.round(budget * 0.85).toLocaleString()} – $${Math.round(budget * 1.25).toLocaleString()}`,
-                bestPredictedRoi: 1.65,
-                comparativeAdvantage: 'Google Ads expected to yield +14.2% higher ROI for this search intent profile.',
-                platformRankings: [
-                    { platform: 'Google', predicted_roi: 1.65, predicted_clicks: Math.round(budget / 1.8), predicted_conversions: Math.round((budget / 1.8) * 0.075) },
-                    { platform: 'YouTube', predicted_roi: 1.55, predicted_clicks: Math.round(budget / 2.2), predicted_conversions: Math.round((budget / 2.2) * 0.065) },
-                    { platform: 'Instagram', predicted_roi: 1.50, predicted_clicks: Math.round(budget / 1.3), predicted_conversions: Math.round((budget / 1.3) * 0.060) },
-                    { platform: 'Meta', predicted_roi: 1.45, predicted_clicks: Math.round(budget / 1.15), predicted_conversions: Math.round((budget / 1.15) * 0.055) }
-                ]
+                status: 'fallback',
+                isFallback: true,
+                recommendedPlatform: best.platform,
+                recommendedBudgetRange: `$${lowerRec.toLocaleString('en-US')} – $${upperRec.toLocaleString('en-US')}`,
+                bestPredictedRoi: best.predicted_roi,
+                comparativeAdvantage: `Fallback heuristic: ${best.platform} projects +${deltaPct}% higher ROI than ${runnerUp.platform} for ${campaignObjective.replace(/_/g, ' ')} targeting ${targetAudience.replace(/_/g, ' ')}.`,
+                platformRankings: rankings
             };
         },
 
@@ -442,6 +672,20 @@ const resolvers = {
                 modelVersion: process.env.MODEL_VERSION || 'v2.0-synthetic',
                 expectedDirectory: 'data/external/kaggle/'
             };
+        },
+
+        getKaggleDatasetCatalog: async (_, __, context) => {
+            requireAuth(context);
+            return listRegisteredDatasets();
+        },
+
+        getKaggleDatasetStatus: async (_, { datasetId }, context) => {
+            requireAuth(context);
+            try {
+                return await getKaggleDatasetStatus(datasetId);
+            } catch (err) {
+                throw mapKaggleError(err);
+            }
         }
     },
 
@@ -450,8 +694,10 @@ const resolvers = {
             requireAuth(context);
             validateCampaignInput({ name, platform, budget, status });
 
-            const campaign = await createCampaign(name.trim(), platform, Number(budget), status);
-            // Invalidate caches
+            const normalizedPlatform = normalizePlatform(platform) || platform.trim();
+            const normalizedStatus = status.trim().toLowerCase();
+            const campaign = await createCampaign(name.trim(), normalizedPlatform, Number(budget), normalizedStatus);
+            // Invalidate caches via SCAN
             await invalidatePattern('campaigns:*');
             await invalidatePattern('metrics:*');
             return campaign;
@@ -461,8 +707,18 @@ const resolvers = {
             requireAuth(context);
             validateCampaignInput({ name, platform, budget, status });
 
-            const campaign = await updateCampaign(id, name, platform, budget ? Number(budget) : undefined, status);
-            // Invalidate caches
+            const cleanName = name !== undefined ? name.trim() : undefined;
+            const normalizedPlatform = platform !== undefined ? (normalizePlatform(platform) || platform.trim()) : undefined;
+            const normalizedStatus = status !== undefined ? status.trim().toLowerCase() : undefined;
+            const cleanBudget = budget !== undefined ? Number(budget) : undefined;
+
+            const campaign = await updateCampaign(id, cleanName, normalizedPlatform, cleanBudget, normalizedStatus);
+            if (!campaign) {
+                throw new GraphQLError(`Campaign #${id} not found.`, {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+            // Invalidate caches via SCAN
             await invalidatePattern('campaigns:*');
             await invalidatePattern('metrics:*');
             return campaign;
@@ -471,7 +727,12 @@ const resolvers = {
         deleteCampaign: async (_, { id }, context) => {
             requireRole(context, ['admin']);
             const success = await deleteCampaign(id);
-            // Invalidate caches
+            if (!success) {
+                throw new GraphQLError(`Campaign #${id} not found.`, {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+            // Invalidate caches via SCAN
             await invalidatePattern('campaigns:*');
             await invalidatePattern('metrics:*');
             return success;
@@ -490,6 +751,17 @@ const resolvers = {
             if (actualRoi === undefined || isNaN(Number(actualRoi)) || Number(actualRoi) < 0) {
                 throw new GraphQLError('Validation Error: Actual ROI must be a non-negative number.', {
                     extensions: { code: 'BAD_USER_INPUT' }
+                });
+            }
+            const existing = await getPredictionById(id);
+            if (!existing) {
+                throw new GraphQLError('Prediction record not found.', {
+                    extensions: { code: 'NOT_FOUND' }
+                });
+            }
+            if (context.user.role !== 'admin' && String(existing.userId) !== String(context.user.userId)) {
+                throw new GraphQLError('Forbidden: You can only update actual ROI on your own prediction records.', {
+                    extensions: { code: 'FORBIDDEN' }
                 });
             }
             return await updateActualRoi(id, Number(actualRoi));
@@ -523,8 +795,9 @@ const resolvers = {
                     extensions: { code: 'BAD_USER_INPUT' }
                 });
             }
-            if (!password || password.length < 6) {
-                throw new GraphQLError('Validation Error: Password must be at least 6 characters long.', {
+            const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/;
+            if (!password || !passwordRegex.test(password)) {
+                throw new GraphQLError('Validation Error: Password must be at least 8 characters long and contain at least one letter and one number.', {
                     extensions: { code: 'BAD_USER_INPUT' }
                 });
             }
@@ -673,6 +946,16 @@ const resolvers = {
                 sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax'
             });
             return true;
+        },
+
+        refreshKaggleDatasetCache: async (_, { datasetId }, context) => {
+            requireAuth(context);
+            try {
+                await invalidateKaggleDatasetCache(datasetId);
+                return await getKaggleDatasetStatus(datasetId, { forceRefresh: true });
+            } catch (err) {
+                throw mapKaggleError(err);
+            }
         }
     }
 };

@@ -12,6 +12,7 @@ const typeDefs = `
         status: String
         message: String
         modelUsed: String
+        isFallback: Boolean
         modelVersion: String
         datasetVersion: String
         predicted_roi: Float
@@ -26,8 +27,14 @@ const typeDefs = `
         id: ID!
         name: String!
         platform: String!
-        budget: Float!
+        budget: Float
+        spend: Float
         status: String!
+        recordType: String
+        isAggregate: Boolean
+        campaignType: String
+        country: String
+        industry: String
         dataSource: String
         datasetVersion: String
         externalCampaignId: String
@@ -57,6 +64,11 @@ const typeDefs = `
     type DailyMetric {
         id: ID!
         campaign_id: ID!
+        externalCampaignId: String
+        platform: String
+        campaignType: String
+        country: String
+        industry: String
         date: String!
         impressions: Int!
         clicks: Int!
@@ -64,6 +76,7 @@ const typeDefs = `
         conversions: Int!
         revenue: Float
         reportedRoi: Float
+        roas: Float
         dataSource: String
         datasetVersion: String
         importedAt: DateTime
@@ -71,14 +84,23 @@ const typeDefs = `
 
     type PlatformComparison {
         platform: String!
-        totalBudget: Float!
+        totalBudget: Float
         totalSpend: Float!
         totalImpressions: Int!
         totalClicks: Int!
         totalConversions: Int!
-        avgCtr: Float!
-        avgCpc: Float!
-        avgRoi: Float!
+        totalRevenue: Float
+        metricRowCount: Int
+        revenueRowCount: Int
+        revenueCoveredSpend: Float
+        revenueCoverage: String
+        avgCtr: Float
+        avgCpc: Float
+        conversionRate: Float
+        cpa: Float
+        roas: Float
+        roi: Float
+        avgRoi: Float
         roiSource: String
     }
 
@@ -148,6 +170,8 @@ const typeDefs = `
     }
 
     type WhatIfResult {
+        status: String
+        isFallback: Boolean
         platform: String!
         optimal_budget: Float!
         optimal_roi: Float!
@@ -162,6 +186,8 @@ const typeDefs = `
     }
 
     type RecommendationResult {
+        status: String
+        isFallback: Boolean
         recommendedPlatform: String!
         recommendedBudgetRange: String!
         bestPredictedRoi: Float!
@@ -217,12 +243,57 @@ const typeDefs = `
         expectedDirectory: String!
     }
 
+    type KaggleDatasetDescriptor {
+        id: String!
+        name: String!
+        description: String!
+        ownerSlug: String!
+        kagglePageUrl: String!
+        defaultVersion: String!
+    }
+
+    type KaggleMlCompatibility {
+        status: String!
+        availableFeatures: [String!]!
+        missingFeatures: [String!]!
+        hasRoiTarget: Boolean!
+        hasClicksTarget: Boolean!
+        hasConversionsTarget: Boolean!
+        activeModelPreserved: Boolean!
+        summary: String!
+    }
+
+    type KaggleDatasetStatus {
+        datasetId: String!
+        datasetName: String!
+        kagglePageUrl: String!
+        datasetVersion: String!
+        sourceFile: String
+        minDate: String
+        maxDate: String
+        available: Boolean!
+        freshness: String!
+        cacheHit: Boolean!
+        cacheLayer: String!
+        fetchedAt: String
+        expiresAt: String
+        totalRows: Int!
+        validRows: Int!
+        duplicateRows: Int!
+        invalidRows: Int!
+        missingFields: [String!]!
+        derivableFields: [String!]!
+        warnings: [String!]!
+        mlCompatibility: KaggleMlCompatibility
+        errorMessage: String
+    }
+
     type Query {
-        getAllCampaigns(dataSource: String): [Campaign!]!
+        getAllCampaigns(dataSource: String, kaggleDatasetId: String): [Campaign!]!
         getCampaignsPaged(page: Int, limit: Int, search: String, platform: String, status: String, dataSource: String): CampaignConnection!
         getCampaignById(id: ID!): Campaign
-        getDailyMetrics(campaignId: ID, startDate: String, endDate: String, range: String, dataSource: String): [DailyMetric!]!
-        getPlatformComparison(range: String, dataSource: String): [PlatformComparison!]!
+        getDailyMetrics(campaignId: ID, startDate: String, endDate: String, range: String, dataSource: String, kaggleDatasetId: String): [DailyMetric!]!
+        getPlatformComparison(range: String, startDate: String, endDate: String, dataSource: String, kaggleDatasetId: String): [PlatformComparison!]!
         me: User
         getCampaignPrediction(
             platform: String!
@@ -233,9 +304,11 @@ const typeDefs = `
             campaign_objective: String
             geography: String
             seasonality: String
+            datasetId: String
+            datasetVersion: String
         ): Prediction!
         getPredictionHistory(page: Int, limit: Int, dataSource: String): PredictionHistoryConnection!
-        getPredictionStats: PredictionStats!
+        getPredictionStats(dataSource: String): PredictionStats!
         getModelEvaluation: ModelEvaluation!
         getWhatIfAnalysis(platform: String!, baseBudget: Float, status: String, campaignObjective: String): WhatIfResult!
         getRecommendation(budget: Float!, campaignObjective: String, targetAudience: String): RecommendationResult!
@@ -243,6 +316,8 @@ const typeDefs = `
         getSystemStats: SystemStats!
         getDatasetImports: [DatasetImportRecord!]!
         getDatasetConfigStatus: DatasetConfigStatus!
+        getKaggleDatasetCatalog: [KaggleDatasetDescriptor!]!
+        getKaggleDatasetStatus(datasetId: String!): KaggleDatasetStatus!
     }
 
     type Mutation {
@@ -273,6 +348,7 @@ const typeDefs = `
         verifyResetCode(email: String!, code: String!): Boolean!
         resetPassword(email: String!, code: String!, newPassword: String!): Boolean!
         changePassword(currentPassword: String!, newPassword: String!): Boolean!
+        refreshKaggleDatasetCache(datasetId: String!): KaggleDatasetStatus!
         logout: Boolean!
     }
 `;

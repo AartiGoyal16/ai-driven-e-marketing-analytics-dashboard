@@ -6,48 +6,96 @@ import { X } from 'lucide-react';
 import { GET_DAILY_METRICS } from '@/graphql/campaignMutations';
 import { Campaign, DailyMetric, DailyMetricsData } from '@/types/graphql';
 import DataSourceBadge from '@/components/DataSourceBadge';
+import { formatUsd, summarizeReturnMetrics } from '@/lib/formatters';
+
+export type DrillDownDateRange = 'all' | 'today' | '7d' | '30d' | '90d' | 'custom';
 
 interface CampaignDrillDownProps {
   campaign: Campaign;
+  kaggleDatasetId?: string | null;
+  range?: DrillDownDateRange;
+  startDate?: string;
+  endDate?: string;
   onClose: () => void;
 }
 
-export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDownProps) {
+const RANGE_LABELS: Record<Exclude<DrillDownDateRange, 'custom'>, string> = {
+  all: 'All Time',
+  today: 'Today',
+  '7d': 'Last 7 Days',
+  '30d': 'Last 30 Days',
+  '90d': 'Last 90 Days',
+};
+
+export default function CampaignDrillDown({
+  campaign,
+  kaggleDatasetId,
+  range,
+  startDate,
+  endDate,
+  onClose,
+}: CampaignDrillDownProps) {
+  const isInvalidCustomRange = range === 'custom' && Boolean(startDate && endDate && startDate > endDate);
+
   const { data, loading } = useQuery<DailyMetricsData>(GET_DAILY_METRICS, {
-    variables: { campaignId: campaign.id },
+    variables: {
+      campaignId: campaign.id,
+      kaggleDatasetId: kaggleDatasetId || undefined,
+      range: range && range !== 'custom' ? range : undefined,
+      startDate: range === 'custom' && startDate ? startDate : undefined,
+      endDate: range === 'custom' && endDate ? endDate : undefined,
+    },
+    skip: isInvalidCustomRange,
     fetchPolicy: 'cache-and-network',
   });
 
-  const metrics = data?.getDailyMetrics || [];
+  const dateScopeLabel =
+    range === 'custom'
+      ? `${startDate || 'Start'} to ${endDate || 'End'}`
+      : range
+      ? RANGE_LABELS[range]
+      : 'All Time';
 
-  // Aggregates
-  const totalSpend = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.spend || 0), 0);
-  const totalClicks = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.clicks || 0), 0);
-  const totalImpressions = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.impressions || 0), 0);
-  const totalConversions = metrics.reduce((acc: number, m: DailyMetric) => acc + Number(m.conversions || 0), 0);
-  const totalRevenue = metrics.reduce(
-    (acc: number, m: DailyMetric) => acc + (m.revenue !== null && m.revenue !== undefined ? Number(m.revenue) : 0),
-    0
-  );
-  const hasReportedRevenue = metrics.some((m: DailyMetric) => m.revenue !== null && m.revenue !== undefined);
-  const reportedRois = metrics
-    .map((m: DailyMetric) => m.reportedRoi)
-    .filter((v): v is number => v !== null && v !== undefined);
-  const ctr = totalImpressions > 0 ? ((totalClicks / totalImpressions) * 100).toFixed(2) : '0.00';
-  const cpc = totalClicks > 0 ? (totalSpend / totalClicks).toFixed(2) : '0.00';
+  const metrics = isInvalidCustomRange ? [] : data?.getDailyMetrics || [];
 
-  let roiDisplay = '—';
-  let roiLabel = 'Calculated ROI';
-  if (hasReportedRevenue && totalSpend > 0) {
-    roiDisplay = `${(totalRevenue / totalSpend).toFixed(2)}x`;
-    roiLabel = 'Realized ROI';
-  } else if (reportedRois.length > 0) {
-    const avgRep = reportedRois.reduce((a, b) => a + b, 0) / reportedRois.length;
-    roiDisplay = `${avgRep.toFixed(2)}x`;
-    roiLabel = 'Reported ROI';
-  } else if (totalSpend > 0 && totalConversions > 0) {
-    roiDisplay = `${((totalConversions * 45.0) / totalSpend).toFixed(2)}x`;
-    roiLabel = 'Est. ROI (Benchmark)';
+  const summary = summarizeReturnMetrics(metrics);
+  const {
+    totalSpend,
+    totalClicks,
+    totalConversions,
+    totalRevenue,
+    ctr: aggCtr,
+    cpc: aggCpc,
+    conversionRate: aggConvRate,
+    cpa: aggCpa,
+    revenueRowCount,
+    metricRowCount,
+    reportedRoiCount,
+    revenueCoverage,
+    roas,
+    roiPct,
+    statusReason,
+  } = summary;
+
+  const ctr = aggCtr !== null ? `${aggCtr.toFixed(2)}%` : 'Unavailable';
+  const cpc = aggCpc !== null ? formatUsd(aggCpc) : 'Unavailable';
+  const convRate = aggConvRate !== null ? `${aggConvRate.toFixed(2)}%` : 'Unavailable';
+  const cpa = aggCpa !== null ? formatUsd(aggCpa) : 'Unavailable';
+
+  let roasDisplay = 'Unavailable';
+  let roiDisplay = 'Unavailable';
+  let roiSubtitle = 'No reported revenue';
+
+  if (revenueCoverage === 'complete' && roas !== null && roiPct !== null) {
+    roasDisplay = `${roas.toFixed(2)}x`;
+    roiDisplay = `${roiPct.toFixed(2)}%`;
+    roiSubtitle = `Revenue: ${formatUsd(totalRevenue)}`;
+  } else if (statusReason === 'partial_revenue') {
+    roiSubtitle = `Incomplete revenue (${revenueRowCount}/${metricRowCount} rows: ${formatUsd(totalRevenue)}; missing not zeroed)`;
+  } else if (statusReason === 'zero_spend') {
+    roiSubtitle = `Revenue: ${formatUsd(totalRevenue)} (Zero spend — ROAS/ROI undefined)`;
+  } else if (statusReason === 'reported_roi_unaggregated') {
+    roiSubtitle = `Source has ${reportedRoiCount} row reported_roi entries only (revenue missing)`;
   }
 
   return (
@@ -61,7 +109,7 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
       >
         <div className="flex justify-between items-start pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" />
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">{campaign.name}</h2>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
@@ -70,7 +118,15 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
               <DataSourceBadge source={campaign.dataSource} version={campaign.datasetVersion} />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Campaign ID #{campaign.id} • Allocated Budget: ${Number(campaign.budget).toLocaleString()}
+              {campaign.isAggregate ? 'Aggregate Record (no campaign_id in source)' : `Campaign ID #${campaign.id}`}
+              {' • '}
+              {campaign.budget !== null && campaign.budget !== undefined
+                ? `Allocated Budget: ${formatUsd(campaign.budget)}`
+                : 'Allocated Budget: Unavailable (Spend only)'}
+              {campaign.country ? ` • ${campaign.country}` : ''}
+              {campaign.industry ? ` • ${campaign.industry}` : ''}
+              {' • '}
+              Date Filter: {dateScopeLabel}
             </p>
           </div>
           <button
@@ -84,24 +140,37 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
         </div>
 
         {/* Aggregated KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
           <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
             <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">Total Spend</p>
-            <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">${totalSpend.toFixed(2)}</p>
+            <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">{formatUsd(totalSpend)}</p>
           </div>
           <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">Total Clicks</p>
-            <p className="text-xl font-bold text-blue-600 dark:text-blue-400 mt-1">{totalClicks.toLocaleString()}</p>
-          </div>
-          <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">Avg CTR / CPC</p>
-            <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
-              {ctr}% <span className="text-slate-400 font-normal">/</span> ${cpc}
+            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">Clicks / Conversions</p>
+            <p className="text-lg font-bold text-blue-600 dark:text-blue-400 mt-1">
+              {totalClicks.toLocaleString()} <span className="text-slate-400 font-normal">/</span> {totalConversions.toLocaleString()}
             </p>
           </div>
           <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">{roiLabel}</p>
-            <p className="text-xl font-bold text-purple-600 dark:text-purple-400 mt-1">{roiDisplay}</p>
+            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">CTR / CPC</p>
+            <p className="text-sm font-bold text-slate-900 dark:text-white mt-1.5">
+              {ctr} <span className="text-slate-400 font-normal">/</span> {cpc}
+            </p>
+          </div>
+          <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">Conv. Rate / CPA</p>
+            <p className="text-sm font-bold text-slate-900 dark:text-white mt-1.5">
+              {convRate} <span className="text-slate-400 font-normal">/</span> {cpa}
+            </p>
+          </div>
+          <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">ROAS</p>
+            <p className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mt-1">{roasDisplay}</p>
+          </div>
+          <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+            <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400">ROI</p>
+            <p className="text-lg font-bold text-purple-600 dark:text-purple-400 mt-1">{roiDisplay}</p>
+            <p className="text-[10px] text-slate-400 mt-0.5">{roiSubtitle}</p>
           </div>
         </div>
 
@@ -127,25 +196,36 @@ export default function CampaignDrillDown({ campaign, onClose }: CampaignDrillDo
                     <th className="py-2.5 px-4">Spend</th>
                     <th className="py-2.5 px-4">Conversions</th>
                     <th className="py-2.5 px-4">CTR</th>
+                    <th className="py-2.5 px-4">Revenue</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 bg-white dark:bg-slate-950/40">
                   {metrics.map((m: DailyMetric) => {
-                    const rowCtr = m.impressions > 0 ? ((m.clicks / m.impressions) * 100).toFixed(2) : '0.00';
+                    const hasRowImp = m.impressions !== null && m.impressions !== undefined && Number(m.impressions) > 0;
+                    const hasRowClicks = m.clicks !== null && m.clicks !== undefined;
+                    const rowCtr =
+                      hasRowImp && hasRowClicks
+                        ? `${((Number(m.clicks) / Number(m.impressions)) * 100).toFixed(2)}%`
+                        : 'Unavailable';
                     return (
                       <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/20">
                         <td className="py-2.5 px-4 text-slate-900 dark:text-white font-mono">{m.date}</td>
                         <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
-                          {Number(m.impressions).toLocaleString()}
+                          {m.impressions !== null && m.impressions !== undefined ? Number(m.impressions).toLocaleString() : 'Unavailable'}
                         </td>
                         <td className="py-2.5 px-4 text-blue-600 dark:text-blue-400 font-mono">
-                          {Number(m.clicks).toLocaleString()}
+                          {m.clicks !== null && m.clicks !== undefined ? Number(m.clicks).toLocaleString() : 'Unavailable'}
                         </td>
                         <td className="py-2.5 px-4 text-emerald-600 dark:text-emerald-400 font-mono">
-                          ${Number(m.spend).toFixed(2)}
+                          {formatUsd(m.spend)}
                         </td>
-                        <td className="py-2.5 px-4 text-purple-600 dark:text-purple-400 font-mono">{m.conversions}</td>
-                        <td className="py-2.5 px-4 text-amber-600 dark:text-amber-400 font-mono">{rowCtr}%</td>
+                        <td className="py-2.5 px-4 text-purple-600 dark:text-purple-400 font-mono">
+                          {m.conversions !== null && m.conversions !== undefined ? m.conversions : 'Unavailable'}
+                        </td>
+                        <td className="py-2.5 px-4 text-amber-600 dark:text-amber-400 font-mono">{rowCtr}</td>
+                        <td className="py-2.5 px-4 text-slate-500 dark:text-slate-400 font-mono">
+                          {m.revenue !== null && m.revenue !== undefined ? formatUsd(m.revenue) : '—'}
+                        </td>
                       </tr>
                     );
                   })}

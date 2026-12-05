@@ -7,7 +7,12 @@ from main import (
     generate_marketing_dataset,
     evaluate_predictions,
     ml_registry,
-    CampaignFeatures
+    CampaignFeatures,
+    WhatIfRequest,
+    RecommendRequest,
+    predict_roi,
+    simulate_what_if,
+    recommend_campaign_strategy,
 )
 
 client = TestClient(app)
@@ -135,3 +140,50 @@ def test_recommendation_endpoint():
     assert "recommended_platform" in data
     assert "recommended_budget_range" in data
     assert len(data["platform_rankings"]) >= 4
+
+
+def test_direct_predict_whatif_and_recommend_logic():
+    """In-process unit tests covering /predict, custom base_budget in /what-if, and canonical /recommend names."""
+    pred = predict_roi(CampaignFeatures(
+        platform="Google",
+        budget=5000.0,
+        status="active",
+        campaign_duration=30,
+        target_audience="ecommerce_shoppers",
+        campaign_objective="conversions",
+        geography="europe",
+        seasonality="q4_holiday_peak",
+    ))
+    assert pred["status"] == "success"
+    assert pred["predicted_roi"] >= 0.30
+    assert pred["predictedClicks"] >= 1
+    assert pred["predictedConversions"] >= 0
+
+    whatif_conv = simulate_what_if(WhatIfRequest(
+        platform="Meta",
+        status="active",
+        base_budget=3250.0,
+        campaign_objective="conversions",
+    ))
+    budgets = [s["budget"] for s in whatif_conv["scenarios"]]
+    assert 3250.0 in budgets
+    assert len(budgets) == 10
+    assert whatif_conv["optimal_budget"] in budgets
+
+    whatif_brand = simulate_what_if(WhatIfRequest(
+        platform="Meta",
+        status="active",
+        base_budget=3250.0,
+        campaign_objective="brand_awareness",
+    ))
+    assert whatif_brand["scenarios"] != whatif_conv["scenarios"]
+
+    rec = recommend_campaign_strategy(RecommendRequest(
+        budget=7500.0,
+        campaign_objective="conversions",
+        target_audience="b2b_professionals",
+    ))
+    canonical_platforms = {"Google", "Meta", "Instagram", "LinkedIn", "TikTok", "YouTube"}
+    returned_platforms = {p["platform"] for p in rec["platform_rankings"]}
+    assert returned_platforms == canonical_platforms
+    assert rec["recommended_platform"] in canonical_platforms

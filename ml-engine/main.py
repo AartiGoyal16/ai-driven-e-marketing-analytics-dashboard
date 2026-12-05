@@ -419,8 +419,8 @@ def predict_roi(features: CampaignFeatures):
     input_df = normalize_features(features)
     
     roi_pred = float(ml_registry["roi_model"].predict(input_df)[0])
-    clicks_pred = int(round(float(ml_registry["clicks_model"].predict(input_df)[0])))
-    conv_pred = int(round(float(ml_registry["conv_model"].predict(input_df)[0])))
+    clicks_pred = max(1, int(round(float(ml_registry["clicks_model"].predict(input_df)[0]))))
+    conv_pred = max(0, int(round(float(ml_registry["conv_model"].predict(input_df)[0]))))
     
     confidence_score, lower_bound, upper_bound = compute_confidence_intervals(input_df, roi_pred)
     predicted_roi = round(max(0.30, roi_pred), 2)
@@ -446,7 +446,9 @@ def simulate_what_if(req: WhatIfRequest):
     Simulates ROI curves across multiple budget tiers to demonstrate
     diminishing returns and identify the optimal investment point.
     """
-    budget_tiers = [500.0, 1000.0, 2500.0, 5000.0, 7500.0, 10000.0, 15000.0, 25000.0, 50000.0]
+    default_tiers = [500.0, 1000.0, 2500.0, 5000.0, 7500.0, 10000.0, 15000.0, 25000.0, 50000.0]
+    base_b = round(float(req.base_budget), 2)
+    budget_tiers = sorted(set(default_tiers + [base_b]))
     scenarios = []
     
     for b in budget_tiers:
@@ -458,9 +460,9 @@ def simulate_what_if(req: WhatIfRequest):
             campaign_objective=req.campaign_objective
         )
         input_df = normalize_features(features)
-        roi = round(float(ml_registry["roi_model"].predict(input_df)[0]), 2)
-        clicks = int(round(float(ml_registry["clicks_model"].predict(input_df)[0])))
-        conv = int(round(float(ml_registry["conv_model"].predict(input_df)[0])))
+        roi = round(max(0.30, float(ml_registry["roi_model"].predict(input_df)[0])), 2)
+        clicks = int(max(1, round(float(ml_registry["clicks_model"].predict(input_df)[0]))))
+        conv = int(max(0, round(float(ml_registry["conv_model"].predict(input_df)[0]))))
         scenarios.append({
             "budget": b,
             "predicted_roi": roi,
@@ -486,6 +488,14 @@ def recommend_campaign_strategy(req: RecommendRequest):
     returning ranked recommendations and optimal spend guidelines.
     """
     platforms = ["google", "facebook", "instagram", "linkedin", "tiktok", "youtube"]
+    display_names = {
+        "google": "Google",
+        "facebook": "Meta",
+        "instagram": "Instagram",
+        "linkedin": "LinkedIn",
+        "tiktok": "TikTok",
+        "youtube": "YouTube",
+    }
     platform_scores = []
     
     for plat in platforms:
@@ -497,11 +507,11 @@ def recommend_campaign_strategy(req: RecommendRequest):
             target_audience=req.target_audience or "general_consumers"
         )
         input_df = normalize_features(features)
-        roi = round(float(ml_registry["roi_model"].predict(input_df)[0]), 2)
-        clicks = int(round(float(ml_registry["clicks_model"].predict(input_df)[0])))
-        conv = int(round(float(ml_registry["conv_model"].predict(input_df)[0])))
+        roi = round(max(0.30, float(ml_registry["roi_model"].predict(input_df)[0])), 2)
+        clicks = int(max(1, round(float(ml_registry["clicks_model"].predict(input_df)[0]))))
+        conv = int(max(0, round(float(ml_registry["conv_model"].predict(input_df)[0]))))
         platform_scores.append({
-            "platform": plat.capitalize(),
+            "platform": display_names.get(plat, plat.capitalize()),
             "predicted_roi": roi,
             "predicted_clicks": clicks,
             "predicted_conversions": conv

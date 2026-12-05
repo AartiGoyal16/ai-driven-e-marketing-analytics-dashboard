@@ -1,13 +1,19 @@
 import { gql } from '@apollo/client';
 
 export const GET_ALL_CAMPAIGNS = gql`
-  query GetAllCampaigns($dataSource: String) {
-    getAllCampaigns(dataSource: $dataSource) {
+  query GetAllCampaigns($dataSource: String, $kaggleDatasetId: String) {
+    getAllCampaigns(dataSource: $dataSource, kaggleDatasetId: $kaggleDatasetId) {
       id
       name
       platform
       budget
+      spend
       status
+      recordType
+      isAggregate
+      campaignType
+      country
+      industry
       dataSource
       datasetVersion
       externalCampaignId
@@ -38,10 +44,15 @@ export const GET_CAMPAIGNS_PAGED = gql`
 `;
 
 export const GET_DAILY_METRICS = gql`
-  query GetDailyMetrics($campaignId: ID, $startDate: String, $endDate: String, $range: String, $dataSource: String) {
-    getDailyMetrics(campaignId: $campaignId, startDate: $startDate, endDate: $endDate, range: $range, dataSource: $dataSource) {
+  query GetDailyMetrics($campaignId: ID, $startDate: String, $endDate: String, $range: String, $dataSource: String, $kaggleDatasetId: String) {
+    getDailyMetrics(campaignId: $campaignId, startDate: $startDate, endDate: $endDate, range: $range, dataSource: $dataSource, kaggleDatasetId: $kaggleDatasetId) {
       id
       campaign_id
+      externalCampaignId
+      platform
+      campaignType
+      country
+      industry
       date
       impressions
       clicks
@@ -49,6 +60,7 @@ export const GET_DAILY_METRICS = gql`
       conversions
       revenue
       reportedRoi
+      roas
       dataSource
       datasetVersion
     }
@@ -56,16 +68,25 @@ export const GET_DAILY_METRICS = gql`
 `;
 
 export const GET_PLATFORM_COMPARISON = gql`
-  query GetPlatformComparison($range: String, $dataSource: String) {
-    getPlatformComparison(range: $range, dataSource: $dataSource) {
+  query GetPlatformComparison($range: String, $startDate: String, $endDate: String, $dataSource: String, $kaggleDatasetId: String) {
+    getPlatformComparison(range: $range, startDate: $startDate, endDate: $endDate, dataSource: $dataSource, kaggleDatasetId: $kaggleDatasetId) {
       platform
       totalBudget
       totalSpend
       totalImpressions
       totalClicks
       totalConversions
+      totalRevenue
+      metricRowCount
+      revenueRowCount
+      revenueCoveredSpend
+      revenueCoverage
       avgCtr
       avgCpc
+      conversionRate
+      cpa
+      roas
+      roi
       avgRoi
       roiSource
     }
@@ -73,8 +94,8 @@ export const GET_PLATFORM_COMPARISON = gql`
 `;
 
 export const GET_PREDICTION_STATS = gql`
-  query GetPredictionStats {
-    getPredictionStats {
+  query GetPredictionStats($dataSource: String) {
+    getPredictionStats(dataSource: $dataSource) {
       totalPredictions
       avgPredictedRoi
       avgActualRoi
@@ -136,6 +157,7 @@ export const GET_CAMPAIGN_PREDICTION = gql`
       status
       message
       modelUsed
+      isFallback
       modelVersion
       datasetVersion
       predicted_roi
@@ -187,6 +209,8 @@ export const GET_MODEL_EVALUATION = gql`
 export const GET_WHAT_IF_ANALYSIS = gql`
   query GetWhatIfAnalysis($platform: String!, $baseBudget: Float, $status: String, $campaignObjective: String) {
     getWhatIfAnalysis(platform: $platform, baseBudget: $baseBudget, status: $status, campaignObjective: $campaignObjective) {
+      status
+      isFallback
       platform
       optimal_budget
       optimal_roi
@@ -204,6 +228,8 @@ export const GET_WHAT_IF_ANALYSIS = gql`
 export const GET_RECOMMENDATION = gql`
   query GetRecommendation($budget: Float!, $campaignObjective: String, $targetAudience: String) {
     getRecommendation(budget: $budget, campaignObjective: $campaignObjective, targetAudience: $targetAudience) {
+      status
+      isFallback
       recommendedPlatform
       recommendedBudgetRange
       bestPredictedRoi
@@ -360,5 +386,94 @@ export const ME_QUERY = gql`
 export const LOGOUT_MUTATION = gql`
   mutation Logout {
     logout
+  }
+`;
+
+export const GET_KAGGLE_DATASET_CATALOG = gql`
+  query GetKaggleDatasetCatalog {
+    getKaggleDatasetCatalog {
+      id
+      name
+      description
+      ownerSlug
+      kagglePageUrl
+      defaultVersion
+    }
+  }
+`;
+
+export const GET_KAGGLE_DATASET_STATUS = gql`
+  query GetKaggleDatasetStatus($datasetId: String!) {
+    getKaggleDatasetStatus(datasetId: $datasetId) {
+      datasetId
+      datasetName
+      kagglePageUrl
+      datasetVersion
+      sourceFile
+      minDate
+      maxDate
+      available
+      freshness
+      cacheHit
+      cacheLayer
+      fetchedAt
+      expiresAt
+      totalRows
+      validRows
+      duplicateRows
+      invalidRows
+      missingFields
+      derivableFields
+      warnings
+      errorMessage
+      mlCompatibility {
+        status
+        availableFeatures
+        missingFeatures
+        hasRoiTarget
+        hasClicksTarget
+        hasConversionsTarget
+        activeModelPreserved
+        summary
+      }
+    }
+  }
+`;
+
+export const REFRESH_KAGGLE_DATASET_CACHE = gql`
+  mutation RefreshKaggleDatasetCache($datasetId: String!) {
+    refreshKaggleDatasetCache(datasetId: $datasetId) {
+      datasetId
+      datasetName
+      kagglePageUrl
+      datasetVersion
+      sourceFile
+      minDate
+      maxDate
+      available
+      freshness
+      cacheHit
+      cacheLayer
+      fetchedAt
+      expiresAt
+      totalRows
+      validRows
+      duplicateRows
+      invalidRows
+      missingFields
+      derivableFields
+      warnings
+      errorMessage
+      mlCompatibility {
+        status
+        availableFeatures
+        missingFeatures
+        hasRoiTarget
+        hasClicksTarget
+        hasConversionsTarget
+        activeModelPreserved
+        summary
+      }
+    }
   }
 `;

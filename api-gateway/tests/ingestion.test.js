@@ -75,12 +75,15 @@ describe('CSV Ingestion & Kaggle Preparation Pipeline (Temporary Test CSV)', () 
         expect(report.missingFields).toContain('conversions');
         expect(report.missingFields).toContain('reported_roi');
 
-        // ROI is flagged as mathematically derivable from revenue / spend
-        expect(report.derivableFields.some((f) => f.includes('reported_roi'))).toBe(true);
+        // ROAS & net ROI are flagged cleanly without conflating ROAS into reported_roi
+        expect(report.derivableFields.some((f) => f.includes('roas (derivable as revenue / spend'))).toBe(true);
+        expect(report.derivableFields.some((f) => f.includes('roi (derivable as ((revenue - spend) / spend) * 100'))).toBe(true);
 
-        // First metric derives reportedRoi = 2400 / 1200 = 2.0; second has null revenue & null reportedRoi
-        expect(report.metrics[0].reportedRoi).toBe(2);
+        // First metric derives roas = 2400 / 1200 = 2.0 while preserving reportedRoi = null; second has null revenue & roas
+        expect(report.metrics[0].roas).toBe(2);
+        expect(report.metrics[0].reportedRoi).toBeNull();
         expect(report.metrics[1].revenue).toBeNull();
+        expect(report.metrics[1].roas).toBeNull();
         expect(report.metrics[1].reportedRoi).toBeNull();
         expect(report.campaigns[0].dataSource).toBe('kaggle_import');
     });

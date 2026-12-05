@@ -4,7 +4,7 @@ services:
     container_name: marketing_db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-16@#AGilCU}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-marketing_analytics}
     ports:
       - "5432:5432"
@@ -55,11 +55,14 @@ services:
       - "4000:4000"
     environment:
       - PORT=4000
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-16@#AGilCU}@postgres:5432/${POSTGRES_DB:-marketing_analytics}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-marketing_analytics}
       - REDIS_URL=redis://redis:6379
       - ML_ENGINE_URL=http://ml-engine:8000
-      - JWT_SECRET=${JWT_SECRET:-super_secret_marketing_key_2026}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
       - NODE_ENV=production
+      - KAGGLE_USERNAME=${KAGGLE_USERNAME:-}
+      - KAGGLE_KEY=${KAGGLE_KEY:-}
+      - KAGGLE_API_TOKEN=${KAGGLE_API_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

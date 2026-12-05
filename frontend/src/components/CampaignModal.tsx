@@ -18,6 +18,7 @@ interface CampaignModalProps {
   initialData?: CampaignData | null;
   title?: string;
   loading?: boolean;
+  apiError?: string | null;
 }
 
 export default function CampaignModal({
@@ -27,6 +28,7 @@ export default function CampaignModal({
   initialData,
   title = 'Create Campaign',
   loading = false,
+  apiError = null,
 }: CampaignModalProps) {
   const [name, setName] = useState(initialData?.name || '');
   const [platform, setPlatform] = useState(initialData?.platform || 'Google');
@@ -59,8 +61,8 @@ export default function CampaignModal({
   const validate = () => {
     const errs: { name?: string; budget?: string } = {};
     if (!name.trim()) errs.name = 'Campaign name is required.';
-    if (!budget || isNaN(Number(budget)) || Number(budget) <= 0) {
-      errs.budget = 'Please enter a valid positive budget amount.';
+    if (!budget || isNaN(Number(budget)) || Number(budget) <= 0 || Number(budget) > 10000000) {
+      errs.budget = 'Please enter a valid positive budget up to $10,000,000.';
     }
     setErrors(errs);
     return Object.keys(errs).length === 0;
@@ -103,6 +105,12 @@ export default function CampaignModal({
           </button>
         </div>
 
+        {apiError && (
+          <div className="p-3 bg-rose-50 dark:bg-rose-900/40 border border-rose-200 dark:border-rose-500/40 rounded-xl text-rose-700 dark:text-rose-200 text-xs">
+            {apiError}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
@@ -132,8 +140,10 @@ export default function CampaignModal({
               >
                 <option value="Google">Google Ads</option>
                 <option value="Meta">Meta / Facebook</option>
+                <option value="Instagram">Instagram Ads</option>
                 <option value="LinkedIn">LinkedIn Ads</option>
                 <option value="TikTok">TikTok Ads</option>
+                <option value="YouTube">YouTube Ads</option>
               </select>
             </div>
 
@@ -166,6 +176,7 @@ export default function CampaignModal({
             >
               <option value="active">Active</option>
               <option value="paused">Paused</option>
+              <option value="completed">Completed</option>
               <option value="draft">Draft</option>
             </select>
           </div>
@@ -183,7 +194,7 @@ export default function CampaignModal({
               disabled={loading}
               className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:bg-blue-800 rounded-xl shadow-lg transition duration-150"
             >
-              {loading ? 'Saving...' : initialData ? 'Update Campaign' : 'Create Campaign'}
+              {loading ? 'Saving...' : initialData?.id ? 'Update Campaign' : 'Create Campaign'}
             </button>
           </div>
         </form>

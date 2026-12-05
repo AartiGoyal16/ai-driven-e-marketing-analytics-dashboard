@@ -1,5 +1,74 @@
 const { pool } = require('../config/db');
 
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const isValidIsoDate = (str) => {
+    if (!str || !ISO_DATE_REGEX.test(str)) return false;
+    const dt = new Date(`${str}T00:00:00.000Z`);
+    return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === str;
+};
+
+const addUtcDays = (isoDate, deltaDays) => {
+    const dt = new Date(`${isoDate}T00:00:00.000Z`);
+    dt.setUTCDate(dt.getUTCDate() + deltaDays);
+    return dt.toISOString().slice(0, 10);
+};
+
+/**
+ * Resolves consistent UTC calendar-day bounds for 'all', 'today', '7d', '30d', '90d', or custom [startDate, endDate].
+ */
+const resolveDateFilterBounds = ({ range, startDate, endDate } = {}, refDate = new Date()) => {
+    const hasStart = startDate !== undefined && startDate !== null && String(startDate).trim() !== '';
+    const hasEnd = endDate !== undefined && endDate !== null && String(endDate).trim() !== '';
+
+    if (hasStart || hasEnd) {
+        const s = hasStart ? String(startDate).trim() : null;
+        const e = hasEnd ? String(endDate).trim() : null;
+        if (s && !isValidIsoDate(s)) {
+            const err = new Error(`Invalid startDate '${s}'. Expected YYYY-MM-DD.`);
+            err.code = 'BAD_USER_INPUT';
+            throw err;
+        }
+        if (e && !isValidIsoDate(e)) {
+            const err = new Error(`Invalid endDate '${e}'. Expected YYYY-MM-DD.`);
+            err.code = 'BAD_USER_INPUT';
+            throw err;
+        }
+        if (s && e && s > e) {
+            const err = new Error('Invalid date range: startDate cannot be after endDate.');
+            err.code = 'BAD_USER_INPUT';
+            throw err;
+        }
+        return { startDate: s, endDate: e };
+    }
+
+    const normRange = (range || 'all').trim().toLowerCase();
+    const utcToday = refDate.toISOString().slice(0, 10);
+
+    if (normRange === 'today') {
+        return { startDate: utcToday, endDate: utcToday };
+    }
+    if (normRange === '7d') {
+        // 7-calendar-day inclusive window: [today - 6 days, today]
+        return { startDate: addUtcDays(utcToday, -6), endDate: utcToday };
+    }
+    if (normRange === '30d') {
+        // 30-calendar-day inclusive window: [today - 29 days, today]
+        return { startDate: addUtcDays(utcToday, -29), endDate: utcToday };
+    }
+    if (normRange === '90d') {
+        // 90-calendar-day inclusive window: [today - 89 days, today]
+        return { startDate: addUtcDays(utcToday, -89), endDate: utcToday };
+    }
+    if (normRange === 'all' || normRange === 'custom') {
+        return { startDate: null, endDate: null };
+    }
+
+    const err = new Error(`Unsupported date range '${range}'.`);
+    err.code = 'BAD_USER_INPUT';
+    throw err;
+};
+
 const mapCampaignRow = (row) => {
     if (!row) return null;
     return {
@@ -14,8 +83,10 @@ const mapCampaignRow = (row) => {
 
 const mapMetricRow = (row) => {
     if (!row) return null;
+    const dateVal = row.date instanceof Date ? row.date.toISOString().slice(0, 10) : String(row.date).slice(0, 10);
     return {
         ...row,
+        date: dateVal,
         spend: parseFloat(row.spend || 0),
         revenue: row.revenue !== null && row.revenue !== undefined ? parseFloat(row.revenue) : null,
         reportedRoi: row.reported_roi !== null && row.reported_roi !== undefined ? parseFloat(row.reported_roi) : null,
@@ -170,6 +241,8 @@ const deleteCampaign = async (id) => {
 };
 
 const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource = 'All') => {
+    const bounds = resolveDateFilterBounds({ range, startDate, endDate });
+
     try {
         const conditions = [];
         const values = [];
@@ -184,16 +257,14 @@ const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource
             conditions.push(`LOWER(data_source) = $${values.length}`);
         }
 
-        if (startDate && endDate) {
-            values.push(startDate);
-            conditions.push(`date >= $${values.length}`);
-            values.push(endDate);
-            conditions.push(`date <= $${values.length}`);
-        } else if (range) {
-            const days = range === 'today' ? 0 : range === '7d' ? 7 : range === '30d' ? 30 : null;
-            if (days !== null) {
-                conditions.push(`date >= CURRENT_DATE - INTERVAL '${days} day'`);
-            }
+        if (bounds.startDate) {
+            values.push(bounds.startDate);
+            conditions.push(`date >= $${values.length}::date`);
+        }
+
+        if (bounds.endDate) {
+            values.push(bounds.endDate);
+            conditions.push(`date <= $${values.length}::date`);
         }
 
         const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -207,7 +278,9 @@ const getDailyMetrics = async (campaignId, startDate, endDate, range, dataSource
     }
 };
 
-const getPlatformComparison = async (range, dataSource = 'All') => {
+const getPlatformComparison = async (range, dataSource = 'All', startDate = null, endDate = null) => {
+    const bounds = resolveDateFilterBounds({ range, startDate, endDate });
+
     try {
         const values = [];
         let campaignSourceFilter = '';
@@ -215,17 +288,18 @@ const getPlatformComparison = async (range, dataSource = 'All') => {
 
         if (dataSource && dataSource !== 'All') {
             values.push(dataSource.trim().toLowerCase());
-            campaignSourceFilter = `WHERE LOWER(data_source) = $1`;
-            metricSourceFilter = `AND LOWER(m.data_source) = $1`;
+            campaignSourceFilter = `WHERE LOWER(data_source) = $${values.length}`;
+            metricSourceFilter = `AND LOWER(m.data_source) = $${values.length}`;
         }
 
         let dateCondition = '';
-        if (range === 'today') {
-            dateCondition = `AND m.date = CURRENT_DATE`;
-        } else if (range === '7d') {
-            dateCondition = `AND m.date >= CURRENT_DATE - INTERVAL '7 day'`;
-        } else if (range === '30d') {
-            dateCondition = `AND m.date >= CURRENT_DATE - INTERVAL '30 day'`;
+        if (bounds.startDate) {
+            values.push(bounds.startDate);
+            dateCondition += ` AND m.date >= $${values.length}::date`;
+        }
+        if (bounds.endDate) {
+            values.push(bounds.endDate);
+            dateCondition += ` AND m.date <= $${values.length}::date`;
         }
 
         const query = `
@@ -238,12 +312,15 @@ const getPlatformComparison = async (range, dataSource = 'All') => {
             metrics_agg AS (
                 SELECT 
                     c.platform,
-                    SUM(m.spend) as total_spend,
-                    SUM(m.impressions) as total_impressions,
-                    SUM(m.clicks) as total_clicks,
-                    SUM(m.conversions) as total_conversions,
+                    COALESCE(SUM(m.spend), 0) as total_spend,
+                    COALESCE(SUM(m.impressions), 0) as total_impressions,
+                    COALESCE(SUM(m.clicks), 0) as total_clicks,
+                    COALESCE(SUM(m.conversions), 0) as total_conversions,
                     SUM(m.revenue) as total_revenue,
-                    AVG(m.reported_roi) as avg_reported_roi
+                    COUNT(m.id) as metric_row_count,
+                    COUNT(m.revenue) as revenue_row_count,
+                    COALESCE(SUM(CASE WHEN m.revenue IS NOT NULL THEN m.spend ELSE 0 END), 0) as revenue_covered_spend,
+                    COUNT(m.reported_roi) as reported_roi_count
                 FROM campaigns c
                 JOIN daily_metrics m ON c.id = m.campaign_id
                 WHERE 1=1 ${dateCondition} ${metricSourceFilter}
@@ -257,30 +334,59 @@ const getPlatformComparison = async (range, dataSource = 'All') => {
                 COALESCE(ma.total_clicks, 0) as total_clicks,
                 COALESCE(ma.total_conversions, 0) as total_conversions,
                 ma.total_revenue,
-                ma.avg_reported_roi,
+                COALESCE(ma.metric_row_count, 0) as metric_row_count,
+                COALESCE(ma.revenue_row_count, 0) as revenue_row_count,
+                COALESCE(ma.revenue_covered_spend, 0) as revenue_covered_spend,
+                CASE
+                    WHEN COALESCE(ma.metric_row_count, 0) = 0 OR COALESCE(ma.revenue_row_count, 0) = 0 THEN 'none'
+                    WHEN ma.revenue_row_count = ma.metric_row_count THEN 'complete'
+                    ELSE 'partial'
+                END as revenue_coverage,
                 CASE 
                     WHEN COALESCE(ma.total_impressions, 0) > 0 
                     THEN ROUND((ma.total_clicks::numeric / ma.total_impressions::numeric) * 100, 2)
-                    ELSE 0.00
+                    ELSE NULL
                 END as avg_ctr,
                 CASE 
                     WHEN COALESCE(ma.total_clicks, 0) > 0 
                     THEN ROUND(ma.total_spend::numeric / ma.total_clicks::numeric, 2)
-                    ELSE 0.00
+                    ELSE NULL
                 END as avg_cpc,
                 CASE
-                    WHEN ma.total_revenue IS NOT NULL AND COALESCE(ma.total_spend, 0) > 0
-                    THEN ROUND((ma.total_revenue::numeric / ma.total_spend::numeric), 2)
-                    WHEN ma.avg_reported_roi IS NOT NULL
-                    THEN ROUND(ma.avg_reported_roi::numeric, 2)
-                    WHEN COALESCE(ma.total_spend, 0) > 0 AND COALESCE(ma.total_conversions, 0) > 0
-                    THEN ROUND((ma.total_conversions::numeric * 45.0 / ma.total_spend::numeric), 2)
-                    ELSE 0.00
-                END as avg_roi,
+                    WHEN COALESCE(ma.total_clicks, 0) > 0
+                    THEN ROUND((ma.total_conversions::numeric / ma.total_clicks::numeric) * 100, 2)
+                    ELSE NULL
+                END as conversion_rate,
                 CASE
-                    WHEN ma.total_revenue IS NOT NULL AND COALESCE(ma.total_spend, 0) > 0 THEN 'reported_revenue'
-                    WHEN ma.avg_reported_roi IS NOT NULL THEN 'reported_roi'
-                    WHEN COALESCE(ma.total_spend, 0) > 0 AND COALESCE(ma.total_conversions, 0) > 0 THEN 'estimated_benchmark'
+                    WHEN COALESCE(ma.total_conversions, 0) > 0
+                    THEN ROUND(ma.total_spend::numeric / ma.total_conversions::numeric, 2)
+                    ELSE NULL
+                END as cpa,
+                CASE
+                    WHEN COALESCE(ma.metric_row_count, 0) > 0
+                         AND ma.revenue_row_count = ma.metric_row_count
+                         AND COALESCE(ma.total_spend, 0) > 0
+                    THEN ROUND((ma.total_revenue::numeric / ma.total_spend::numeric), 2)
+                    ELSE NULL
+                END as roas,
+                CASE
+                    WHEN COALESCE(ma.metric_row_count, 0) > 0
+                         AND ma.revenue_row_count = ma.metric_row_count
+                         AND COALESCE(ma.total_spend, 0) > 0
+                    THEN ROUND(((ma.total_revenue::numeric - ma.total_spend::numeric) / ma.total_spend::numeric) * 100, 2)
+                    ELSE NULL
+                END as roi_pct,
+                NULL::numeric as avg_roi,
+                CASE
+                    WHEN COALESCE(ma.metric_row_count, 0) > 0
+                         AND ma.revenue_row_count = ma.metric_row_count
+                         AND COALESCE(ma.total_spend, 0) > 0 THEN 'reported_revenue'
+                    WHEN COALESCE(ma.metric_row_count, 0) > 0
+                         AND ma.revenue_row_count = ma.metric_row_count
+                         AND COALESCE(ma.total_spend, 0) = 0 THEN 'zero_spend'
+                    WHEN COALESCE(ma.revenue_row_count, 0) > 0
+                         AND ma.revenue_row_count < ma.metric_row_count THEN 'partial_revenue'
+                    WHEN COALESCE(ma.reported_roi_count, 0) > 0 THEN 'reported_roi_unaggregated'
                     ELSE 'unavailable'
                 END as roi_source
             FROM camp_budgets cb
@@ -295,9 +401,18 @@ const getPlatformComparison = async (range, dataSource = 'All') => {
             totalImpressions: parseInt(r.total_impressions, 10),
             totalClicks: parseInt(r.total_clicks, 10),
             totalConversions: parseInt(r.total_conversions, 10),
-            avgCtr: parseFloat(r.avg_ctr),
-            avgCpc: parseFloat(r.avg_cpc),
-            avgRoi: parseFloat(r.avg_roi),
+            totalRevenue: r.total_revenue !== null && r.total_revenue !== undefined ? parseFloat(r.total_revenue) : null,
+            metricRowCount: r.metric_row_count !== undefined && r.metric_row_count !== null ? parseInt(r.metric_row_count, 10) : 0,
+            revenueRowCount: r.revenue_row_count !== undefined && r.revenue_row_count !== null ? parseInt(r.revenue_row_count, 10) : 0,
+            revenueCoveredSpend: r.revenue_covered_spend !== undefined && r.revenue_covered_spend !== null ? parseFloat(r.revenue_covered_spend) : 0,
+            revenueCoverage: r.revenue_coverage || 'none',
+            avgCtr: r.avg_ctr !== null && r.avg_ctr !== undefined ? parseFloat(r.avg_ctr) : null,
+            avgCpc: r.avg_cpc !== null && r.avg_cpc !== undefined ? parseFloat(r.avg_cpc) : null,
+            conversionRate: r.conversion_rate !== null && r.conversion_rate !== undefined ? parseFloat(r.conversion_rate) : null,
+            cpa: r.cpa !== null && r.cpa !== undefined ? parseFloat(r.cpa) : null,
+            roas: r.roas !== null && r.roas !== undefined ? parseFloat(r.roas) : null,
+            roi: r.roi_pct !== null && r.roi_pct !== undefined ? parseFloat(r.roi_pct) : null,
+            avgRoi: null,
             roiSource: r.roi_source || 'unavailable'
         }));
     } catch (error) {
@@ -333,6 +448,8 @@ const getDatasetImports = async (limit = 20) => {
 };
 
 module.exports = {
+    isValidIsoDate,
+    resolveDateFilterBounds,
     getAllCampaigns,
     getCampaignsPaged,
     getCampaignById,
